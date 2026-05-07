@@ -49,127 +49,259 @@
             </div>
           </template>
 
-          <!-- 语音选择模式切换 -->
-          <div class="voice-mode-selector">
-            <el-radio-group v-model="audioConfig.voiceMode" size="large">
-              <el-radio-button label="preset">预设语音</el-radio-button>
-              <el-tooltip
-                content="通过AI推荐不同的角色语音！(实验性功能，结果取决于模型能力！)"
-                placement="top"
-                effect="light"
-              >
-                <el-radio-button label="ai">
-                  AI 推荐
-                  <Sparkles class="sparkles-icon" :size="24" :stroke-width="1.25" />
-                </el-radio-button>
-              </el-tooltip>
+          <div class="tts-mode-tabs">
+            <el-radio-group v-model="ttsMode" size="default">
+              <el-radio-button label="edge">标准 TTS</el-radio-button>
+              <el-radio-button label="mimo">MiMo TTS</el-radio-button>
             </el-radio-group>
           </div>
 
-          <!-- 预设语音选择 -->
-          <div v-if="audioConfig.voiceMode === 'preset'" class="voice-selector">
-            <el-form label-position="top" size="default">
-              <el-form-item label="语言">
-                <el-select
-                  v-model="audioConfig.selectedLanguage"
-                  placeholder="选择语言"
-                  @change="filterVoices"
+          <!-- 标准 TTS 模式 -->
+          <template v-if="ttsMode === 'edge'">
+            <div class="voice-mode-selector">
+              <el-radio-group v-model="audioConfig.voiceMode" size="large">
+                <el-radio-button label="preset">预设语音</el-radio-button>
+                <el-tooltip
+                  content="通过AI推荐不同的角色语音！(实验性功能，结果取决于模型能力！)"
+                  placement="top"
+                  effect="light"
                 >
-                  <el-option
-                    v-for="lang in languages"
-                    :key="lang.code"
-                    :label="lang.name"
-                    :value="lang.code"
-                  />
-                </el-select>
-              </el-form-item>
+                  <el-radio-button label="ai">
+                    AI 推荐
+                    <Sparkles class="sparkles-icon" :size="24" :stroke-width="1.25" />
+                  </el-radio-button>
+                </el-tooltip>
+              </el-radio-group>
+            </div>
 
-              <el-form-item label="性别">
-                <el-select
-                  v-model="audioConfig.selectedGender"
-                  placeholder="选择性别"
-                  @change="filterVoices"
-                >
-                  <el-option label="全部" value="All" />
-                  <el-option label="男性" value="Male" />
-                  <el-option label="女性" value="Female" />
-                </el-select>
-              </el-form-item>
-
-              <el-form-item label="语音">
-                <el-select v-model="audioConfig.selectedVoice" placeholder="选择语音" filterable>
-                  <el-option
-                    v-for="voice in filteredVoices"
-                    :key="voice.Name"
-                    :label="voice.cnName"
-                    :value="voice.Name"
+            <!-- 预设语音选择 -->
+            <div v-if="audioConfig.voiceMode === 'preset'" class="voice-selector">
+              <el-form label-position="top" size="default">
+                <el-form-item label="语言">
+                  <el-select
+                    v-model="audioConfig.selectedLanguage"
+                    placeholder="选择语言"
+                    @change="filterVoices"
                   >
-                    <div class="voice-option">
-                      <span>{{ voice.cnName || voice.Name }}</span>
-                      <Sparkles
-                        :size="16"
-                        :stroke-width="1.25"
-                        style="margin-left: 10px; color: red"
-                        v-if="voice.Name === 'zh-CN-YunxiNeural'"
-                      />
-                    </div>
-                  </el-option>
-                </el-select>
-              </el-form-item>
+                    <el-option
+                      v-for="lang in languages"
+                      :key="lang.code"
+                      :label="lang.name"
+                      :value="lang.code"
+                    />
+                  </el-select>
+                </el-form-item>
 
-              <el-form-item label="语速">
-                <el-slider
-                  v-model="audioConfig.rate"
-                  :min="-99"
-                  :max="99"
-                  :format-tooltip="formatRate"
-                />
-              </el-form-item>
+                <el-form-item label="性别">
+                  <el-select
+                    v-model="audioConfig.selectedGender"
+                    placeholder="选择性别"
+                    @change="filterVoices"
+                  >
+                    <el-option label="全部" value="All" />
+                    <el-option label="男性" value="Male" />
+                    <el-option label="女性" value="Female" />
+                  </el-select>
+                </el-form-item>
 
-              <el-form-item label="音量">
-                <el-slider
-                  v-model="audioConfig.volume"
-                  :min="-99"
-                  :max="99"
-                  :format-tooltip="formatVolume"
-                />
-              </el-form-item>
-              <el-form-item label="音调">
-                <el-slider
-                  v-model="audioConfig.pitch"
-                  :min="-99"
-                  :max="99"
-                  :format-tooltip="formatPitch"
-                />
-              </el-form-item>
-            </el-form>
-          </div>
+                <el-form-item label="语音">
+                  <el-select v-model="audioConfig.selectedVoice" placeholder="选择语音" filterable>
+                    <el-option
+                      v-for="voice in filteredVoices"
+                      :key="voice.Name"
+                      :label="voice.cnName"
+                      :value="voice.Name"
+                    >
+                      <div class="voice-option">
+                        <span>{{ voice.cnName || voice.Name }}</span>
+                        <Sparkles
+                          :size="16"
+                          :stroke-width="1.25"
+                          style="margin-left: 10px; color: red"
+                          v-if="voice.Name === 'zh-CN-YunxiNeural'"
+                        />
+                      </div>
+                    </el-option>
+                  </el-select>
+                </el-form-item>
 
-          <div v-else class="ai-settings">
-            <el-form label-position="top">
-              <el-form-item label="OpenAI API URL">
-                <el-input
-                  v-model="audioConfig.openaiBaseUrl"
-                  clearable
-                  placeholder="https://api.openai.com/v1"
-                />
-              </el-form-item>
+                <el-form-item label="语速">
+                  <el-slider
+                    v-model="audioConfig.rate"
+                    :min="-99"
+                    :max="99"
+                    :format-tooltip="formatRate"
+                  />
+                </el-form-item>
 
-              <el-form-item label="API Key">
-                <el-input
-                  v-model="audioConfig.openaiKey"
-                  type="password"
-                  show-password
-                  clearable
-                  placeholder="sk-..."
-                />
-              </el-form-item>
+                <el-form-item label="音量">
+                  <el-slider
+                    v-model="audioConfig.volume"
+                    :min="-99"
+                    :max="99"
+                    :format-tooltip="formatVolume"
+                  />
+                </el-form-item>
+                <el-form-item label="音调">
+                  <el-slider
+                    v-model="audioConfig.pitch"
+                    :min="-99"
+                    :max="99"
+                    :format-tooltip="formatPitch"
+                  />
+                </el-form-item>
+              </el-form>
+            </div>
 
-              <el-form-item label="模型">
-                <el-input v-model="audioConfig.openaiModel" clearable placeholder="gpt-4o..." />
-              </el-form-item>
-            </el-form>
-          </div>
+            <div v-else class="ai-settings">
+              <el-form label-position="top">
+                <el-form-item label="OpenAI API URL">
+                  <el-input
+                    v-model="audioConfig.openaiBaseUrl"
+                    clearable
+                    placeholder="https://api.openai.com/v1"
+                  />
+                </el-form-item>
+
+                <el-form-item label="API Key">
+                  <el-input
+                    v-model="audioConfig.openaiKey"
+                    type="password"
+                    show-password
+                    clearable
+                    placeholder="sk-..."
+                  />
+                </el-form-item>
+
+                <el-form-item label="模型">
+                  <el-input v-model="audioConfig.openaiModel" clearable placeholder="gpt-4o..." />
+                </el-form-item>
+              </el-form>
+            </div>
+          </template>
+
+          <!-- MiMo TTS 模式 -->
+          <template v-else>
+            <div class="mimo-api-config">
+              <el-form label-position="top" size="small">
+                <el-form-item label="API Key">
+                  <el-input
+                    v-model="audioConfig.mimoApiKey"
+                    type="password"
+                    show-password
+                    clearable
+                    placeholder="sk-"
+                  />
+                </el-form-item>
+                <el-form-item label="API Base URL">
+                  <el-input
+                    v-model="audioConfig.mimoBaseUrl"
+                    clearable
+                    placeholder="https://api.xiaomimimo.com/v1"
+                  />
+                </el-form-item>
+              </el-form>
+            </div>
+            <div class="voice-mode-selector">
+              <el-radio-group v-model="audioConfig.mimoMode" size="default">
+                <el-radio-button label="voice">基础音色</el-radio-button>
+                <el-radio-button label="clone">声音克隆</el-radio-button>
+                <el-radio-button label="design">声音设计</el-radio-button>
+              </el-radio-group>
+            </div>
+
+            <div v-if="currentMiMoModels.length > 0" class="mimo-model-selector">
+              <el-form label-position="top" size="small">
+                <el-form-item label="模型">
+                  <el-select
+                    v-model="audioConfig.mimoModel"
+                    placeholder="选择模型"
+                    clearable
+                    @change="onMiMoModelChange"
+                  >
+                    <el-option
+                      v-for="m in currentMiMoModels"
+                      :key="m.id"
+                      :label="m.name + ' - ' + m.desc"
+                      :value="m.id"
+                    />
+                  </el-select>
+                </el-form-item>
+              </el-form>
+            </div>
+
+            <!-- MiMo 基础音色 -->
+            <div v-if="audioConfig.mimoMode === 'voice'" class="voice-selector">
+              <el-form label-position="top" size="default">
+                <el-form-item label="音色">
+                  <el-select v-model="audioConfig.mimoVoice" placeholder="选择音色">
+                    <el-option
+                      v-for="v in mimoVoices"
+                      :key="v.name"
+                      :label="`${v.name} - ${v.desc}`"
+                      :value="v.name"
+                    />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="指令（可选）">
+                  <el-input
+                    v-model="audioConfig.mimoInstruction"
+                    type="textarea"
+                    :rows="2"
+                    placeholder="如：请用温柔的语气朗读"
+                    clearable
+                  />
+                </el-form-item>
+              </el-form>
+            </div>
+
+            <!-- MiMo 声音克隆 -->
+            <div v-if="audioConfig.mimoMode === 'clone'" class="voice-selector">
+              <el-form label-position="top" size="default">
+                <el-form-item label="参考音频">
+                  <el-upload
+                    drag
+                    action="#"
+                    :auto-upload="false"
+                    :on-change="handleRefAudio"
+                    :show-file-list="!!audioConfig.mimoReferenceFileName"
+                    accept=".mp3,.wav,.m4a,.ogg,.flac,.aac"
+                    :limit="1"
+                  >
+                    <el-icon class="el-icon--upload"><upload-filled /></el-icon>
+                    <div class="el-upload__text">拖拽音频或 <em>点击上传</em></div>
+                    <template #tip>
+                      <div class="el-upload__tip">支持 mp3/wav/m4a/ogg/flac/aac（10秒以内最佳）</div>
+                    </template>
+                  </el-upload>
+                </el-form-item>
+                <el-form-item label="指令（可选）">
+                  <el-input
+                    v-model="audioConfig.mimoInstruction"
+                    type="textarea"
+                    :rows="2"
+                    placeholder="如：请用开心的语气朗读"
+                    clearable
+                  />
+                </el-form-item>
+              </el-form>
+            </div>
+
+            <!-- MiMo 声音设计 -->
+            <div v-if="audioConfig.mimoMode === 'design'" class="voice-selector">
+              <el-form label-position="top" size="default">
+                <el-form-item label="声音描述">
+                  <el-input
+                    v-model="audioConfig.mimoVoiceDescription"
+                    type="textarea"
+                    :rows="3"
+                    placeholder="如：一个温柔甜美的年轻女性声音，带有自然的微笑感"
+                    clearable
+                  />
+                </el-form-item>
+              </el-form>
+            </div>
+          </template>
 
           <div class="preview-section">
             <el-form-item label="试听文本">
@@ -259,11 +391,25 @@ import {
   type GenerateResponse,
   createTaskStream,
 } from '@/api/tts'
+import {
+  mimoGenerate,
+  mimoClone,
+  mimoDesign,
+  mimoCloneStream,
+  mimoDesignStream,
+  getMiMoVoices,
+  getMiMoModels,
+  type MiMoVoice,
+  type MiMoModels,
+} from '@/api/mimo'
 
 const generationStore = useGenerationStore()
 const configStore = useAudioConfigStore()
 const { audioConfig } = configStore
 
+const ttsMode = ref<'edge' | 'mimo'>('edge')
+const mimoVoices = ref<MiMoVoice[]>([])
+const mimoModels = ref<MiMoModels | null>(null)
 const streamDuration = ref<number>(0)
 
 const generating = ref(false)
@@ -352,9 +498,34 @@ const filteredVoices = computed(() => {
   )
 })
 
+const currentMiMoModels = computed(() => {
+  if (!mimoModels.value) return []
+  const mode = audioConfig.mimoMode
+  if (mode === 'voice') return mimoModels.value.tts
+  if (mode === 'clone') return mimoModels.value.clone
+  if (mode === 'design') return mimoModels.value.design
+  return []
+})
+
+const currentMiMoDefaultModel = computed(() => {
+  if (!mimoModels.value) return ''
+  const mode = audioConfig.mimoMode
+  if (mode === 'voice') return mimoModels.value.defaults.tts
+  if (mode === 'clone') return mimoModels.value.defaults.clone
+  if (mode === 'design') return mimoModels.value.defaults.design
+  return ''
+})
+
 const canGenerate = computed(() => {
-  const { inputText, voiceMode, openaiBaseUrl, openaiKey, openaiModel, selectedVoice } = audioConfig
+  const { inputText, voiceMode, openaiBaseUrl, openaiKey, openaiModel, selectedVoice, mimoMode, mimoVoice, mimoReferenceAudio, mimoVoiceDescription } = audioConfig
   if (!inputText.trim()) return false
+
+  if (ttsMode.value === 'mimo') {
+    if (mimoMode === 'voice') return !!mimoVoice
+    if (mimoMode === 'clone') return !!mimoReferenceAudio
+    if (mimoMode === 'design') return !!mimoVoiceDescription?.trim()
+    return false
+  }
 
   if (voiceMode === 'preset') {
     return !!selectedVoice
@@ -364,7 +535,13 @@ const canGenerate = computed(() => {
 })
 
 const canPreview = computed(() => {
-  const { voiceMode, selectedVoice } = audioConfig
+  const { voiceMode, selectedVoice, mimoMode, mimoVoice, mimoReferenceAudio, mimoVoiceDescription } = audioConfig
+  if (ttsMode.value === 'mimo') {
+    if (mimoMode === 'voice') return !!mimoVoice
+    if (mimoMode === 'clone') return !!mimoReferenceAudio
+    if (mimoMode === 'design') return !!mimoVoiceDescription?.trim()
+    return false
+  }
   if (voiceMode === 'preset') {
     return !!selectedVoice
   } else {
@@ -477,6 +654,33 @@ const clearText = () => {
   updateConfig('inputText', '')
 }
 
+const handleRefAudio = (file: any) => {
+  const reader = new FileReader()
+  const { name, type } = file.raw
+  const mimeMap: Record<string, string> = {
+    mp3: 'audio/mpeg',
+    wav: 'audio/wav',
+    m4a: 'audio/mp4',
+    ogg: 'audio/ogg',
+    flac: 'audio/flac',
+    aac: 'audio/aac',
+  }
+  const ext = name.split('.').pop()?.toLowerCase() || ''
+  const mimeType = mimeMap[ext] || type || 'audio/mpeg'
+
+  reader.onload = (e) => {
+    const base64 = (e.target?.result as string).split(',')[1]
+    configStore.updateConfig('mimoReferenceAudio', base64)
+    configStore.updateConfig('mimoReferenceMimeType', mimeType)
+    configStore.updateConfig('mimoReferenceFileName', name)
+    ElMessage.success(`已加载参考音频: ${name}`)
+  }
+  reader.onerror = () => {
+    ElMessage.error('音频文件读取失败')
+  }
+  reader.readAsDataURL(file.raw)
+}
+
 const filterVoices = () => {
   const { selectedVoice } = audioConfig
   const isCurrentVoiceValid = filteredVoices.value.some((v) => v.Name === selectedVoice)
@@ -516,10 +720,14 @@ const previewAudio = async () => {
   if (!previewText.trim() || !canPreview.value) return
   previewLoading.value = true
   try {
-    const params = buildParams(previewText)
-    const { data } = await generateTTS(params)
-    if (data?.audio) {
-      updateConfig('previewAudioUrl', data?.audio)
+    if (ttsMode.value === 'mimo') {
+      await previewMiMoAudio(previewText)
+    } else {
+      const params = buildParams(previewText)
+      const { data } = await generateTTS(params)
+      if (data?.audio) {
+        updateConfig('previewAudioUrl', data?.audio)
+      }
     }
     playSuccessSound()
     setTimeout(audioPlayer?.value!.play)
@@ -531,13 +739,38 @@ const previewAudio = async () => {
   }
 }
 
+const previewMiMoAudio = async (text: string) => {
+  const { mimoMode, mimoVoice, mimoInstruction, mimoReferenceAudio, mimoReferenceMimeType, mimoVoiceDescription, mimoApiKey, mimoBaseUrl, mimoModel } = audioConfig
+  const mimoConfig = { apiKey: mimoApiKey || undefined, baseUrl: mimoBaseUrl || undefined, model: mimoModel || undefined }
+  let data
+  if (mimoMode === 'voice') {
+    const res = await mimoGenerate({ text, voice: mimoVoice, format: 'mp3', instruction: mimoInstruction, ...mimoConfig })
+    data = res.data
+  } else if (mimoMode === 'clone') {
+    if (!mimoReferenceAudio) throw new Error('请上传参考音频')
+    const res = await mimoClone({ text, format: 'mp3', instruction: mimoInstruction, referenceAudio: mimoReferenceAudio, referenceMimeType: mimoReferenceMimeType, ...mimoConfig })
+    data = res.data
+  } else if (mimoMode === 'design') {
+    if (!mimoVoiceDescription?.trim()) throw new Error('请填写声音描述')
+    const res = await mimoDesign({ text, format: 'mp3', voiceDescription: mimoVoiceDescription, ...mimoConfig })
+    data = res.data
+  }
+  if (data?.audio) {
+    updateConfig('previewAudioUrl', data.audio)
+  }
+}
+
 const handleGenerate = (event: Event) => {
   confettiElement.value = event.target as HTMLElement
   const { inputText } = audioConfig
   if (!inputText.trim() || !canGenerate.value) return
+  if (ttsMode.value === 'mimo') {
+    generateMiMoAudio()
+    return
+  }
   if (inputText.length < 200) {
     console.warn('[handleGenerate]Input text is too short, generating directly...')
-    generateAudio() // for test
+    generateAudio()
   } else {
     console.warn('[handleGenerate]Input text is long, creating task...')
     generateAudioTask()
@@ -571,6 +804,36 @@ const updateAudioList = (data: GenerateResponse) => {
       spread: 360,
       origin: { x: originX, y: originY },
     })
+  }
+}
+
+const generateMiMoAudio = async () => {
+  const { inputText, mimoMode, mimoVoice, mimoInstruction, mimoReferenceAudio, mimoReferenceMimeType, mimoVoiceDescription, mimoApiKey, mimoBaseUrl, mimoModel } = audioConfig
+  if (!inputText.trim() || !canGenerate.value) return
+  generating.value = true
+  generationStore.updateProgress(0)
+  const mimoConfig = { apiKey: mimoApiKey || undefined, baseUrl: mimoBaseUrl || undefined, model: mimoModel || undefined }
+  try {
+    let data
+    if (mimoMode === 'voice') {
+      const res = await mimoGenerate({ text: inputText, voice: mimoVoice, format: 'mp3', instruction: mimoInstruction, ...mimoConfig })
+      data = res.data
+    } else if (mimoMode === 'clone') {
+      if (!mimoReferenceAudio) throw new Error('请上传参考音频')
+      const res = await mimoClone({ text: inputText, format: 'mp3', instruction: mimoInstruction, referenceAudio: mimoReferenceAudio, referenceMimeType: mimoReferenceMimeType, ...mimoConfig })
+      data = res.data
+    } else if (mimoMode === 'design') {
+      if (!mimoVoiceDescription?.trim()) throw new Error('请填写声音描述')
+      const res = await mimoDesign({ text: inputText, format: 'mp3', voiceDescription: mimoVoiceDescription, ...mimoConfig })
+      data = res.data
+    }
+    if (data) {
+      updateAudioList(data as GenerateResponse)
+    }
+  } catch (error) {
+    console.error('MiMo 生成失败:', error)
+    commonErrorHandler(error)
+    generating.value = false
   }
 }
 const generateAudio = async () => {
@@ -707,7 +970,30 @@ onMounted(async () => {
   } catch (error) {
     handle429(error)
   }
+  try {
+    const mimoRes = await getMiMoVoices()
+    if (mimoRes?.data) {
+      mimoVoices.value = mimoRes.data
+    }
+  } catch {
+    // MiMo 可能未启用，静默忽略
+  }
+  try {
+    const modelRes = await getMiMoModels()
+    if (modelRes?.data) {
+      mimoModels.value = modelRes.data
+      if (!audioConfig.mimoModel) {
+        audioConfig.mimoModel = modelRes.data.defaults.tts
+      }
+    }
+  } catch {
+    // MiMo 可能未启用，静默忽略
+  }
 })
+
+const onMiMoModelChange = (val: string) => {
+  updateConfig('mimoModel', val)
+}
 </script>
 
 <style scoped>
@@ -771,6 +1057,21 @@ onMounted(async () => {
   margin-bottom: 1.5rem;
   display: flex;
   justify-content: center;
+}
+.tts-mode-tabs {
+  margin-bottom: 1.5rem;
+  display: flex;
+  justify-content: center;
+}
+.mimo-api-config {
+  margin-bottom: 1rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px dashed #e0e0e0;
+}
+.mimo-model-selector {
+  margin-bottom: 1rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px dashed #e0e0e0;
 }
 .sparkles-icon {
   position: absolute;

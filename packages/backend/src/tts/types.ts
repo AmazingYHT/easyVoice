@@ -13,6 +13,9 @@ export interface TtsOptions {
   outputType?: string // buffer | stream | file
   output?: string // output path
   saveSubtitles?: boolean // saveSubtitles
+  apiKey?: string // 动态 API Key（优先级高于 .env）
+  baseUrl?: string // 动态 API Base URL（优先级高于 .env）
+  model?: string // 动态模型名称（优先级高于 .env）
 }
 
 export interface TTSEngine {

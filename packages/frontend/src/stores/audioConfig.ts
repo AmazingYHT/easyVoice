@@ -16,6 +16,16 @@ export interface AudioConfig {
   openaiModel: string;
   previewAudioUrl: string;
   superLong?: boolean;
+  mimoMode: string;
+  mimoVoice: string;
+  mimoInstruction: string;
+  mimoVoiceDescription: string;
+  mimoReferenceAudio: string;
+  mimoReferenceMimeType: string;
+  mimoReferenceFileName: string;
+  mimoApiKey: string;
+  mimoBaseUrl: string;
+  mimoModel: string;
 }
 
 // 默认配置常量
@@ -34,6 +44,16 @@ const defaultConfig: AudioConfig = {
   openaiModel: '',
   previewAudioUrl: '',
   superLong: false,
+  mimoMode: 'voice',
+  mimoVoice: '冰糖',
+  mimoInstruction: '',
+  mimoVoiceDescription: '',
+  mimoReferenceAudio: '',
+  mimoReferenceMimeType: '',
+  mimoReferenceFileName: '',
+  mimoApiKey: '',
+  mimoBaseUrl: '',
+  mimoModel: '',
 };
 
 export const useAudioConfigStore = defineStore('audioConfig', () => {

@@ -58,7 +58,7 @@ export async function createTask(req: Request, res: Response, next: NextFunction
   }
 }
 export async function getTask(req: Request, res: Response, next: NextFunction) {
-  const taskId = req.params.id
+  const taskId = req.params.id as string
   try {
     const task = taskManager.getTask(taskId)
     if (!task) {
