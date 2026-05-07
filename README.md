@@ -42,6 +42,8 @@
   通过 AI 智能推荐最适合的语音配置，省心又贴心。  
 - **试听功能** 🎧  
   生成前可试听效果，确保每一句都如你所愿！  
+- **小米 MiMo TTS** 🐬  
+  接入小米 MiMo TTS 引擎，支持基础音色、声音克隆、声音设计三大模式，可通过页面或 `.env` 配置 API Key、Base URL 和模型选择。  
 
 ## Screenshots📸
 
@@ -172,7 +174,7 @@ curl -X POST http://localhost:3000/api/v1/tts/generateJson \
 
 - **前端**：Vue 3 + TypeScript + Element Plus 🌐  
 - **后端**：Node.js + Express + TypeScript ⚡  
-- **语音合成**：Microsoft Azure TTS(更多引擎接入中) + OpenAI(OpenAI 兼容即可) + ffmpeg 🎤  
+- **语音合成**：Microsoft Azure TTS + OpenAI(OpenAI 兼容即可) + 小米 MiMo TTS + ffmpeg 🎤  
 - **部署**：Node.js + Docker + Docker Compose 🐳  
 
 ## 快速开发 🚀
@@ -208,6 +210,14 @@ pnpm dev
 | `RATE_LIMIT_WINDOW`| `1`                           | 速率限制窗口大小（分钟）         |
 | `RATE_LIMIT`       | `10`                          | 速率限制次数                   |
 | `EDGE_API_LIMIT`   | `3`                           | Edge-TTS API 并发数           |
+| `REGISTER_MIMO_TTS`| `false`                       | 是否启用小米 MiMo TTS          |
+| `MIMO_API_KEY`     | -                             | MiMo TTS API Key              |
+| `MIMO_BASE_URL`    | `https://api.xiaomimimo.com/v1` | MiMo TTS API 地址           |
+| `MIMO_TTS_MODEL`   | `mimo-v2.5-tts`               | MiMo 基础语音模型              |
+| `MIMO_CLONE_MODEL` | `mimo-v2.5-tts-voiceclone`    | MiMo 声音克隆模型              |
+| `MIMO_DESIGN_MODEL`| `mimo-v2.5-tts-voicedesign`   | MiMo 声音设计模型              |
+| `MIMO_CLONE_MAX_DURATION_S` | `10`                 | 克隆参考音频最大时长（秒）       |
+| `MIMO_CLONE_MAX_FILE_SIZE_MB` | `50`               | 克隆参考音频最大体积（MB）       |
 
 - **配置文件**：可在 `.env` 或 `packages/backend/.env` 中设置，优先级为 `packages/backend/.env > .env`。  
 - **Docker 配置**：通过 `-e` 参数传入环境变量，如上文示例。
@@ -223,8 +233,17 @@ pnpm dev
 - **Q: 速度太慢？**
 - A: AI 推荐配音需要把输入的文本分段、然后让 AI 分析、推荐每一分段的配音参数，最后再生成音频、拼接。速度会比直接用 Edge-TTS慢。你可以更换相应更快的大模型，或者尝试调节 Edge-TTS 的并发参数：EDGE_API_LIMIT为更大的值(10 以下)，注意并发太高可能会有限制。
 
+- **Q: 如何启用小米 MiMo TTS？**
+- A: 在 `packages/backend/.env` 中设置 `REGISTER_MIMO_TTS=true`，并填写 `MIMO_API_KEY`。然后在页面顶部切换到「MiMo TTS」模式即可使用基础音色、声音克隆和声音设计功能。API Key 也可以在页面上动态填写（优先级高于 `.env`）。
+
+- **Q: 声音克隆上传 m4a/aac 等格式报错怎么办？**
+- A: MiMo 声音克隆接口仅支持 MP3 和 WAV 格式的参考音频。系统会自动将不支持的格式（如 m4a、aac、ogg、flac 等）转换为 MP3 后再发送请求，无需手动转换。
+
+- **Q: MiMo TTS 支持哪些模型？**
+- A: 当前支持三种模型：`mimo-v2.5-tts`（基础语音合成）、`mimo-v2.5-tts-voiceclone`（声音克隆）、`mimo-v2.5-tts-voicedesign`（声音设计）。可在 `.env` 中通过 `MIMO_TTS_MODEL`、`MIMO_CLONE_MODEL`、`MIMO_DESIGN_MODEL` 配置默认模型，也可以在页面上动态选择。
+
 ## Tips
 
 - 当前主要通过 Edge-TTS API 提供免费语音合成。  
 
-- 未来计划支持官方 API、Google TTS、声音克隆等功能。
+- 已支持小米 MiMo TTS 引擎，包括基础音色、声音克隆、声音设计三种模式。需在 `.env` 中配置 `REGISTER_MIMO_TTS=true` 和 `MIMO_API_KEY` 后启用。
