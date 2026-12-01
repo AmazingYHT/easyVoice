@@ -5,7 +5,9 @@ import taskManager from '../utils/taskManager'
 import { EdgeSchema } from '../schema/generate'
 import { generateTTSStream, generateTTSStreamJson } from '../services/tts.stream.service'
 import { generateId, streamWithLimit } from '../utils'
-function formatBody({ text, pitch, voice, volume, rate, useLLM }: EdgeSchema) {
+import { preprocessTextForTts } from '../services/textNormalize'
+function formatBody(body: EdgeSchema & { openaiBaseUrl?: string; openaiKey?: string; openaiModel?: string }) {
+  const { text, pitch, voice, volume, rate, useLLM } = body
   const positivePercent = (value: string | undefined) => {
     if (value === '0%' || value === '0' || value === undefined || value === '') return '+0%'
     return value
@@ -17,10 +19,14 @@ function formatBody({ text, pitch, voice, volume, rate, useLLM }: EdgeSchema) {
   return {
     text: text.trim(),
     pitch: positiveHz(pitch),
-    voice: positivePercent(voice),
+    voice: (voice || '').trim(),
     rate: positivePercent(rate),
     volume: positivePercent(volume),
     useLLM,
+    // per-request LLM endpoint (validated + SSRF-checked in schema middleware)
+    llm: useLLM
+      ? { baseURL: body.openaiBaseUrl, apiKey: body.openaiKey, model: body.openaiModel }
+      : undefined,
   }
 }
 /**
@@ -37,9 +43,11 @@ export async function createTaskStream(req: Request, res: Response, next: NextFu
       streamWithLimit(res, path.join(__dirname, '../../mock/flying.mp3'), 1280) // Mock stream with limit
       return
     }
-    logger.debug('Generating audio with body:', req.body)
+    logger.debug('Generating audio with body:', { ...req.body, openaiKey: req.body?.openaiKey ? '***' : undefined })
     const formattedBody = formatBody(req.body)
-    const task = taskManager.createTask(formattedBody)
+    // never put the API key into task fields (tasks are readable via GET /task/:id)
+    const { llm: _llm, ...taskFields } = formattedBody
+    const task = taskManager.createTask(taskFields)
     task.context = { req, res, body: req.body }
     logger.info(`Generated stream task ID: ${task.id}`)
     generateTTSStream(formattedBody, task)
@@ -61,7 +69,8 @@ export async function generateJson(req: Request, res: Response, next: NextFuncti
     const task = taskManager.createTask(taskParams)
     const voice = formatedBody[0].voice
 
-    const segment: Segment = { id: generateId(voice, text), text }
+    const spoken = preprocessTextForTts(text)
+    const segment: Segment = { id: generateId(voice, spoken), text: spoken }
     task.context = { req, res, segment, body: req.body }
     logger.info(`Generated stream task ID: ${task.id}`)
     generateTTSStreamJson(formatedBody, task)

@@ -3,16 +3,7 @@
     <!-- 下载列表标题 -->
     <div class="download-header">
       <span class="header-title">下载列表 ({{ store.audioList.length }})</span>
-      <span class="header-title-tips">
-        <el-tooltip
-          class="box-item"
-          effect="dark"
-          content="刷新页面将删除所有音频，请确保已下载所有需要的音频文件。"
-          placement="top"
-        >
-          <el-icon><WarningFilled /></el-icon>
-        </el-tooltip>
-      </span>
+      <span class="header-tip">刷新页面会清空列表，请先下载需要的文件</span>
     </div>
 
     <!-- 下载列表容器 -->
@@ -25,19 +16,17 @@
       >
         <!-- 文件信息 -->
         <div class="file-info">
-          <span class="filename">{{ item.file }}</span>
+          <span class="filename" :title="item.file">{{ displayName(item) }}</span>
           <span class="file-size">{{ formatFileSize(item.size || 0) }}</span>
         </div>
 
         <!-- 操作区域 -->
         <div class="actions">
           <el-button
-            type="success"
+            class="ev-ghost play-button"
             size="small"
-            round
             @click="playAudio(item, index)"
             :icon="item.isPlaying ? VideoPause : VideoPlay"
-            class="play-button"
           >
             <transition name="text-fade" mode="out-in">
               <span :key="item.isPlaying ? 'playing' : 'play'">
@@ -46,32 +35,38 @@
             </transition>
           </el-button>
           <el-button
-            type="primary"
+            class="ev-ghost"
             size="small"
-            round
             @click="downloadAudio(item, index)"
             :disabled="item.isDownloading"
             :loading="item.isDownloading"
             :icon="Service"
           >
-            {{ item.isDownloading ? '下载中' : '下载' }}
+            {{ item.isDownloading ? '下载中' : 'MP3' }}
           </el-button>
           <el-button
             v-if="item.srt"
-            type="primary"
+            class="ev-ghost"
             size="small"
-            round
             @click="downloadSrt(item, index)"
             :disabled="item.isSrtLoading"
             :loading="item.isSrtLoading"
             :icon="ChatLineSquare"
           >
-            {{ item.isSrtLoading ? '下载中' : '下载' }}
+            {{ item.isSrtLoading ? '下载中' : '字幕 SRT' }}
           </el-button>
           <el-tooltip content="删除" placement="top" :disabled="item.isDownloading" effect="dark">
-            <el-icon class="delete-icon" @click="removeDownloadItem(item)">
-              <CircleCloseFilled />
-            </el-icon>
+            <el-button
+              class="delete-btn"
+              text
+              circle
+              size="small"
+              aria-label="删除"
+              :disabled="item.isDownloading"
+              @click="removeDownloadItem(item)"
+            >
+              <el-icon><CircleCloseFilled /></el-icon>
+            </el-button>
           </el-tooltip>
         </div>
       </div>
@@ -79,11 +74,11 @@
 
     <!-- 批量操作 -->
     <div class="batch-actions">
-      <el-button type="primary" size="small" round @click="downloadAll">
+      <el-button class="ev-ghost" size="small" @click="downloadAll">
         <el-icon><Download /></el-icon>
         全部下载
       </el-button>
-      <el-button type="danger" size="small" round @click="clearAll">
+      <el-button class="ev-danger-text" text size="small" @click="clearAll">
         <el-icon><Delete /></el-icon>
         清空列表
       </el-button>
@@ -104,11 +99,13 @@ import {
   VideoPlay,
   ChatLineSquare,
   Service,
-  WarningFilled,
 } from '@element-plus/icons-vue'
 import { useAudio } from '@/utils/index'
 import type { Audio } from '../stores/generation'
 
+import { friendlyDownloadLabel } from '@/utils/format'
+const displayName = (item: any) =>
+  friendlyDownloadLabel(item.file || item.name, item.name || item.id)
 const store = useGenerationStore()
 
 const playAudio = async (item: Audio, _: number) => {
@@ -176,7 +173,6 @@ const downloadAudio = (item: Audio, _: number) => {
   commonDownload(item, item.file, '音频', 'isDownloading')
 }
 const downloadSrt = (item: Audio, _: number) => {
-  console.log('item.srt', item.srt)
   if (!item.srt) return
   commonDownload(item, item.srt, '字幕', 'isSrtLoading')
 }
@@ -224,53 +220,54 @@ const clearAll = () => {
 }
 </script>
 
-<style scoped>
+<style scoped lang="less">
 .download-area {
   padding: 16px;
   background: #ffffff;
-  border-radius: 8px;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+  border: 1px solid var(--ev-border);
+  border-radius: var(--ev-radius);
   margin-top: 20px;
 }
 
 .download-header {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
   padding-bottom: 12px;
   border-bottom: 1px solid #f0f0f0;
-  position: relative;
+}
+.header-title {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ev-text);
+}
+.header-tip {
+  font-size: 12px;
+  color: var(--ev-muted);
 }
 
-.header-title {
-  font-size: 16px;
-  font-weight: 500;
-  color: #303133;
-}
-.header-title-tips {
-  position: absolute;
-  top: 0px;
-  right: 20px;
-}
 .download-list {
   max-height: 320px;
-  margin: 12px 0;
-  overflow-y: auto;
-  padding: 0px 10px;
+  margin: 8px 0;
 }
 
 .download-item {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 12px 8px;
+  gap: 12px;
+  padding: 10px 8px;
   border-radius: 6px;
-  transition: all 0.3s;
+  transition: background-color 0.2s;
 }
-
-.download-item:hover {
-  background: #f5f7fa;
+@media @bp-hover {
+  .download-item:hover {
+    background: #f6f6f8;
+  }
 }
-
 .download-item.downloading {
-  background: #e6f7ff;
+  background: #f4f4f6;
 }
 
 .file-info {
@@ -280,37 +277,37 @@ const clearAll = () => {
   align-items: center;
   gap: 12px;
 }
-
 .filename {
-  color: #606266;
-  font-size: 14px;
-  max-width: 400px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 14px;
+  color: var(--ev-text);
 }
-
 .file-size {
-  color: #909399;
-  font-size: 12px;
   flex-shrink: 0;
+  font-size: 12px;
+  color: #909399;
 }
 
 .actions {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: none;
 }
-
-.delete-icon {
+.actions .el-button {
+  margin: 0;
+}
+.play-button {
+  min-width: 72px;
+}
+.delete-btn {
+  --el-button-text-color: #909399;
+  --el-button-hover-text-color: var(--ev-danger);
+  --el-fill-color-light: #fbeeee;
   font-size: 18px;
-  color: #909399;
-  cursor: pointer;
-  transition: color 0.3s;
-}
-
-.delete-icon:hover {
-  color: #f56c6c;
 }
 
 .batch-actions {
@@ -320,23 +317,49 @@ const clearAll = () => {
   padding-top: 12px;
   border-top: 1px solid #f0f0f0;
 }
-/* 按钮样式优化 */
-.play-button {
-  transition: all 0.3s ease;
-  padding: 6px 16px; /* 稍微增加内边距 */
+.batch-actions .el-button {
+  margin: 0;
 }
 
-.play-button:hover {
-  transform: scale(1.05); /* 悬浮时轻微放大 */
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1); /* 添加阴影 */
-}
-
-.play-button:deep(.el-icon) {
-  transition: transform 0.2s ease; /* 图标动画 */
-}
-
-.play-button:hover:deep(.el-icon) {
-  transform: scale(1.1); /* 图标悬浮放大 */
+/* Phone: name on its own line, actions share the row below. */
+@media @bp-phone {
+  .download-area {
+    padding: 14px 12px;
+  }
+  .download-list {
+    max-height: none;
+  }
+  .download-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 12px 0;
+    border-radius: 0;
+  }
+  .download-item + .download-item {
+    border-top: 1px solid #f2f2f4;
+  }
+  .file-info {
+    justify-content: space-between;
+  }
+  .actions {
+    width: 100%;
+    gap: 6px;
+  }
+  .actions > .el-button:not(.delete-btn) {
+    flex: 1 1 auto;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  .actions :deep(.el-icon) {
+    flex: none;
+  }
+  .delete-btn {
+    margin-left: auto;
+  }
+  .batch-actions .el-button {
+    flex: 1;
+  }
 }
 
 /* 文字切换动画 */
@@ -344,7 +367,6 @@ const clearAll = () => {
 .text-fade-leave-active {
   transition: all 0.2s ease;
 }
-
 .text-fade-enter-from,
 .text-fade-leave-to {
   opacity: 0;

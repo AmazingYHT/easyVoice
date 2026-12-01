@@ -5,8 +5,9 @@ import path from 'path'
 import fs from 'fs/promises'
 import { ALLOWED_EXTENSIONS, AUDIO_DIR } from '../config'
 import { EdgeSchema } from '../schema/generate'
-import taskManager from '../utils/taskManager'
-function formatBody({ text, pitch, voice, volume, rate, useLLM }: EdgeSchema) {
+import taskManager, { publicTask } from '../utils/taskManager'
+function formatBody(body: EdgeSchema & { openaiBaseUrl?: string; openaiKey?: string; openaiModel?: string }) {
+  const { text, pitch, voice, volume, rate, useLLM } = body
   const positivePercent = (value: string | undefined) => {
     if (value === '0%' || value === '0' || value === undefined) return '+0%'
     return value
@@ -18,17 +19,23 @@ function formatBody({ text, pitch, voice, volume, rate, useLLM }: EdgeSchema) {
   return {
     text: text.trim(),
     pitch: positiveHz(pitch),
-    voice: positivePercent(voice),
+    voice: (voice || '').trim(),
     rate: positivePercent(rate),
     volume: positivePercent(volume),
     useLLM,
+    // per-request LLM endpoint (validated + SSRF-checked in schema middleware)
+    llm: useLLM
+      ? { baseURL: body.openaiBaseUrl, apiKey: body.openaiKey, model: body.openaiModel }
+      : undefined,
   }
 }
 export async function createTask(req: Request, res: Response, next: NextFunction) {
   try {
-    logger.debug('Generating audio with body:', req.body)
+    logger.debug('Generating audio with body:', { ...req.body, openaiKey: req.body?.openaiKey ? '***' : undefined })
     const formattedBody = formatBody(req.body)
-    const task = taskManager.createTask(formattedBody)
+    // never put the API key into task fields (tasks are readable via GET /task/:id)
+    const { llm: _llm, ...taskFields } = formattedBody
+    const task = taskManager.createTask(taskFields)
     logger.info(`Generated task ID: ${task.id}`)
 
     generateTTS(formattedBody, task)
@@ -49,7 +56,7 @@ export async function createTask(req: Request, res: Response, next: NextFunction
       })
     const data = {
       success: true,
-      data: { ...task },
+      data: publicTask(task),
       code: 200,
     }
     res.json(data)
@@ -67,7 +74,7 @@ export async function getTask(req: Request, res: Response, next: NextFunction) {
     }
     const data = {
       success: true,
-      data: { ...task },
+      data: publicTask(task),
       code: 200,
     }
     res.json(data)
@@ -95,7 +102,7 @@ export async function getTaskStats(_req: Request, res: Response, next: NextFunct
 }
 export async function generateAudio(req: Request, res: Response, next: NextFunction) {
   try {
-    logger.debug('Generating audio with body:', req.body)
+    logger.debug('Generating audio with body:', { ...req.body, openaiKey: req.body?.openaiKey ? '***' : undefined })
     const formattedBody = formatBody(req.body)
     let result = await generateTTS(formattedBody)
     const responseResult = {
@@ -128,7 +135,11 @@ export async function downloadAudio(req: Request, res: Response): Promise<void> 
 
     const safeFileName = path.basename(fileName)
     const encodedFileName = encodeURIComponent(safeFileName)
-    const filePath = path.join(AUDIO_DIR, safeFileName)
+    const filePath = path.resolve(AUDIO_DIR, safeFileName)
+    const audioRoot = path.resolve(AUDIO_DIR)
+    if (filePath !== audioRoot && !filePath.startsWith(audioRoot + path.sep)) {
+      throw new Error('Invalid file name')
+    }
 
     await fs.access(filePath, fs.constants.R_OK)
 
@@ -158,10 +169,23 @@ export async function downloadAudio(req: Request, res: Response): Promise<void> 
   }
 }
 
+function normalizeVoiceEntry(v: any) {
+  const toArr = (x: unknown) =>
+    Array.isArray(x) ? x : typeof x === 'string' ? x.split(',').map((s) => s.trim()).filter(Boolean) : []
+  return {
+    ...v,
+    ContentCategories: toArr(v.ContentCategories),
+    VoicePersonalities: toArr(v.VoicePersonalities),
+  }
+}
+
 export async function getVoiceList(req: Request, res: Response, next: NextFunction) {
   try {
     logger.debug('Fetching voice list...')
-    const voices = require('../llm/prompt/voice.json')
+    // Full Edge voice catalog (all locales). voice.json is a zh/en subset kept for LLM prompts.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const raw = require('../llm/prompt/voiceList.json') as any[]
+    const voices = Array.isArray(raw) ? raw.map(normalizeVoiceEntry) : []
     res.json({
       code: 200,
       data: voices,

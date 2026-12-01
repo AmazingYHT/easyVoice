@@ -42,8 +42,6 @@
   通过 AI 智能推荐最适合的语音配置，省心又贴心。  
 - **试听功能** 🎧  
   生成前可试听效果，确保每一句都如你所愿！  
-- **小米 MiMo TTS** 🐬  
-  接入小米 MiMo TTS 引擎，支持基础音色、声音克隆、声音设计三大模式，可通过页面或 `.env` 配置 API Key、Base URL 和模型选择。  
 
 ## Screenshots📸
 
@@ -65,7 +63,7 @@ or 将仓库克隆到本地，使用 Docker Compose 一键运行！
 docker-compose up -d
 ```
 
-### 2. 本地运行项目（请先确保已安装 Node.js 环境，参考：[安装 Node.js](https://zhuanlan.zhihu.com/p/442215189)）
+### 2. 本地运行项目（需要 Node.js 20 及以上，参考：[安装 Node.js](https://zhuanlan.zhihu.com/p/442215189)）
 
 ```bash
 # 开启/安装 pnpm
@@ -80,11 +78,11 @@ cd easyVoice
 pnpm i -r
 
 # 开发模式
-pnpm dev:root
+pnpm dev
 
 # 生产模式
-pnpm build:root
-pnpm start:root
+pnpm build
+pnpm start
 ```
 
 ### 3. 生成的音频、字幕保存位置
@@ -93,6 +91,42 @@ pnpm start:root
 - Node.js 运行保存在 `./packages/backend/audio` 目录下
 
 ## 高级
+
+### 插入停顿（静音）
+
+在文本里写停顿标记，会在该位置插入**真实静音**（不是用省略号凑），字幕时间轴会同步顺延，SRT 里也不会出现标记文字。单个停顿最长 30 秒。
+
+```text
+春江潮水连海平，(((停顿3秒)))海上明月共潮生。
+(((暂停1.5秒)))  (((静音2秒)))  (((pause 2s)))  [pause:500ms]  <break time="2s"/>
+```
+
+网页、`/generate`、`/createStream`、`/generateJson`（每个 `text` 里都可以写）均支持。
+
+### 数字读法
+
+数量、金额、小数、年份、日期（如 `300元`、`2000人`、`1.5倍`、`2024年10月20日`）交给 Edge 按正常数字读法朗读。中文里**像编号的数字**会逐位读出：
+
+- 前面有关键字：`股票代码601012`、`手机尾号8888`、`订单号20241020123456`、`验证码4821`
+- 括号里的 5 位以上数字：`隆基绿能（601012）`
+- 以 0 开头的 4 位以上数字：`000001`
+- 7 位以上、后面不跟单位的数字：手机号、单号等
+
+逐位读只影响发音，字幕里仍显示原文数字（`601012`，不会变成 `六零一零一二`）。
+
+### 命令行生成并保存字幕（SRT）
+
+`/generateJson` 和 `/createStream` 直接返回 MP3 流，响应头 `x-generate-tts-id` 是文件名（URL 编码）。把扩展名换成 `.srt` 就能下载对应的字幕：
+
+```bash
+curl -sS -D headers.txt -o output.mp3 -X POST http://localhost:3000/api/v1/tts/createStream \
+  -H "Content-Type: application/json" \
+  -d '{"text":"你好，这是一段命令行生成的语音。(((停顿1秒)))再见。","voice":"zh-CN-XiaoxiaoNeural"}'
+ID=$(grep -i '^x-generate-tts-id' headers.txt | cut -d' ' -f2 | tr -d '\r')
+curl -sS -o output.srt "http://localhost:3000/api/v1/tts/download/${ID%.mp3}.srt"
+```
+
+短文本（不超过 `DIRECT_GEN_LIMIT`）也可以用 `/generate`，返回的 JSON 里直接带 `file` 和 `srt` 文件名。
 
 ### 角色自定义
 
@@ -156,7 +190,7 @@ curl -X POST http://localhost:3000/api/v1/tts/generateJson \
 
 ```
 
-你将看到output.mp3文件的生成，并立即可以播放。
+你将看到output.mp3文件的生成，并立即可以播放。单条 `text` 很长时会自动切成多段合成，不会再触发 Edge 单次 10 分钟的上限；字幕的获取方式见上文「命令行生成并保存字幕」。
 
 #### 参数说明
 
@@ -174,7 +208,7 @@ curl -X POST http://localhost:3000/api/v1/tts/generateJson \
 
 - **前端**：Vue 3 + TypeScript + Element Plus 🌐  
 - **后端**：Node.js + Express + TypeScript ⚡  
-- **语音合成**：Microsoft Azure TTS + OpenAI(OpenAI 兼容即可) + 小米 MiMo TTS + ffmpeg 🎤  
+- **语音合成**：Microsoft Azure TTS(更多引擎接入中) + OpenAI(OpenAI 兼容即可) + ffmpeg 🎤  
 - **部署**：Node.js + Docker + Docker Compose 🐳  
 
 ## 快速开发 🚀
@@ -210,15 +244,11 @@ pnpm dev
 | `RATE_LIMIT_WINDOW`| `1`                           | 速率限制窗口大小（分钟）         |
 | `RATE_LIMIT`       | `10`                          | 速率限制次数                   |
 | `EDGE_API_LIMIT`   | `3`                           | Edge-TTS API 并发数           |
-| `REGISTER_MIMO_TTS`| `false`                       | 是否启用小米 MiMo TTS          |
-| `MIMO_API_KEY`     | -                             | MiMo TTS API Key              |
-| `MIMO_BASE_URL`    | `https://api.xiaomimimo.com/v1` | MiMo TTS API 地址           |
-| `MIMO_TTS_MODEL`   | `mimo-v2.5-tts`               | MiMo 基础语音模型              |
-| `MIMO_CLONE_MODEL` | `mimo-v2.5-tts-voiceclone`    | MiMo 声音克隆模型              |
-| `MIMO_DESIGN_MODEL`| `mimo-v2.5-tts-voicedesign`   | MiMo 声音设计模型              |
-| `MIMO_CLONE_MAX_DURATION_S` | `10`                 | 克隆参考音频最大时长（秒）       |
-| `MIMO_CLONE_MAX_FILE_SIZE_MB` | `50`               | 克隆参考音频最大体积（MB）       |
+| `TASK_TTL_MS`      | `3600000`                     | `/create` 任务完成后可查询的保留时长（毫秒） |
+| `ALLOW_PRIVATE_OPENAI_URL` | `false`               | 是否允许**用户在网页/API 中填写**的 OpenAI API 地址指向本机/内网（如 `http://127.0.0.1:11434/v1`、`192.168.x.x`）。仅在自托管、服务不对公网开放时设为 `true` |
 
+- **AI 推荐**：同时配置了 `OPENAI_BASE_URL`、`OPENAI_API_KEY`、`MODEL_NAME` 后，网页的「AI 推荐」里会显示「服务器已配置 AI：模型 · 域名」，Key 留空就能直接用（Key 不会下发到浏览器）。服务端 Key 只会发给 `OPENAI_BASE_URL`；用户自己填了别的 API 地址时，必须同时填自己的 Key。
+- **API 地址安全（SSRF 防护）**：用户自己填写的 `openaiBaseUrl` 只能是 http/https 公网地址；指向本机、内网、链路本地、云厂商元数据（如 `169.254.169.254`）等地址会被拒绝（HTTP 400），服务端会先解析域名校验 IP，并把连接固定到校验过的 IP（防 DNS rebinding），且不跟随重定向。服务器自己配置的 `OPENAI_BASE_URL` 不受此限制，本地大模型直接写在 `OPENAI_BASE_URL` 里即可；若确实需要让用户填写内网地址，设置 `ALLOW_PRIVATE_OPENAI_URL=true`（元数据等保留地址仍会被拦截）。
 - **配置文件**：可在 `.env` 或 `packages/backend/.env` 中设置，优先级为 `packages/backend/.env > .env`。  
 - **Docker 配置**：通过 `-e` 参数传入环境变量，如上文示例。
 
@@ -233,17 +263,8 @@ pnpm dev
 - **Q: 速度太慢？**
 - A: AI 推荐配音需要把输入的文本分段、然后让 AI 分析、推荐每一分段的配音参数，最后再生成音频、拼接。速度会比直接用 Edge-TTS慢。你可以更换相应更快的大模型，或者尝试调节 Edge-TTS 的并发参数：EDGE_API_LIMIT为更大的值(10 以下)，注意并发太高可能会有限制。
 
-- **Q: 如何启用小米 MiMo TTS？**
-- A: 在 `packages/backend/.env` 中设置 `REGISTER_MIMO_TTS=true`，并填写 `MIMO_API_KEY`。然后在页面顶部切换到「MiMo TTS」模式即可使用基础音色、声音克隆和声音设计功能。API Key 也可以在页面上动态填写（优先级高于 `.env`）。
-
-- **Q: 声音克隆上传 m4a/aac 等格式报错怎么办？**
-- A: MiMo 声音克隆接口仅支持 MP3 和 WAV 格式的参考音频。系统会自动将不支持的格式（如 m4a、aac、ogg、flac 等）转换为 MP3 后再发送请求，无需手动转换。
-
-- **Q: MiMo TTS 支持哪些模型？**
-- A: 当前支持三种模型：`mimo-v2.5-tts`（基础语音合成）、`mimo-v2.5-tts-voiceclone`（声音克隆）、`mimo-v2.5-tts-voicedesign`（声音设计）。可在 `.env` 中通过 `MIMO_TTS_MODEL`、`MIMO_CLONE_MODEL`、`MIMO_DESIGN_MODEL` 配置默认模型，也可以在页面上动态选择。
-
 ## Tips
 
 - 当前主要通过 Edge-TTS API 提供免费语音合成。  
 
-- 已支持小米 MiMo TTS 引擎，包括基础音色、声音克隆、声音设计三种模式。需在 `.env` 中配置 `REGISTER_MIMO_TTS=true` 和 `MIMO_API_KEY` 后启用。
+- 未来计划支持官方 API、Google TTS、声音克隆等功能。

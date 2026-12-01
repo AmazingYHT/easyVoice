@@ -69,8 +69,19 @@ export const getVoiceList = async () => {
   return response.data
 }
 
-export const generateTTS = async (data: GenerateRequest) => {
-  const response = await api.post<ResponseWrapper<GenerateResponse>>('/generate', data)
+export interface LlmServerConfig {
+  available: boolean
+  model: string
+  host: string
+}
+/** Server-side AI config (model + host only; the key never leaves the server). */
+export const getLlmConfig = async () => {
+  const response = await api.get<ResponseWrapper<LlmServerConfig>>('/llmConfig')
+  return response.data?.data ?? { available: false, model: '', host: '' }
+}
+
+export const generateTTS = async (data: GenerateRequest, signal?: AbortSignal) => {
+  const response = await api.post<ResponseWrapper<GenerateResponse>>('/generate', data, { signal })
   if (response.data?.code !== 200 || !response.data?.success) {
     throw new Error(response.data?.message || '生成语音失败')
   }
@@ -91,7 +102,7 @@ export const createTask = async (data: TaskRequest) => {
   return response.data
 }
 
-export const createTaskStream = async (data: TaskRequest) => {
+export const createTaskStream = async (data: TaskRequest, signal?: AbortSignal) => {
   const response = await api.post<ReadableStream | ResponseWrapper<GenerateResponse>>(
     `/createStream`,
     data,
@@ -99,10 +110,20 @@ export const createTaskStream = async (data: TaskRequest) => {
       responseType: 'stream',
       adapter: 'fetch',
       timeout: 0,
+      signal,
     }
   )
   const ttsType = response.headers['x-generate-tts-type']
   const contentType = response.headers['content-type']
+  const rawFileId = response.headers['x-generate-tts-id'] as string | undefined
+  let fileId = rawFileId
+  if (rawFileId) {
+    try {
+      fileId = decodeURIComponent(rawFileId)
+    } catch {
+      fileId = rawFileId
+    }
+  }
   if (
     response.status !== 200 ||
     ttsType === 'application/json' ||
@@ -112,7 +133,8 @@ export const createTaskStream = async (data: TaskRequest) => {
     const responseData = JSON.parse(text)
     return responseData
   }
-  return response.data as ReadableStream
+  const warning = response.headers['x-generate-tts-warning'] as string | undefined
+  return { stream: response.data as ReadableStream, fileId, warning }
 }
 
-export const downloadFile = (file: string) => `${api.defaults.baseURL}/download/${file}`
+export const downloadFile = (file: string) => `${api.defaults.baseURL}/download/${encodeURIComponent(file)}`
