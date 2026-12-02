@@ -44,15 +44,17 @@ export async function safeRunWithRetry<T>(
   options: {
     retries?: number
     baseDelayMs?: number
+    shouldRetry?: (err: unknown) => boolean
     onError?: (err: unknown, attempt: number) => void
   } = {}
 ): Promise<T> {
-  const { retries = 3, baseDelayMs = 200, onError = defaultErrorHandler } = options
+  const { retries = 3, baseDelayMs = 200, shouldRetry, onError = defaultErrorHandler } = options
 
   for (let attempt = 0; attempt < retries; attempt++) {
     try {
       return await fn()
     } catch (err) {
+      if (shouldRetry && !shouldRetry(err)) throw err
       onError(err, attempt + 1)
       if (attempt < retries - 1) {
         await asyncSleep(baseDelayMs * (attempt + 1))

@@ -5,6 +5,11 @@
 **/dist/**
 .env
 **/audio
+**/novel-data
+**/novel-output
+**/data/channels.json
+**/data/channels.key
+**/uploads
 **analysis**
 run.test.sh
 run.prod.sh

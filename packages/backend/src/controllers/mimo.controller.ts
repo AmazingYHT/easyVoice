@@ -12,7 +12,7 @@ import { ensureDir } from '../utils'
 function getEngine(name: string) {
   const engine = ttsPluginManager.getEngine(name)
   if (!engine) {
-    throw new Error(`Engine "${name}" not found. Ensure REGISTER_MIMO_TTS=true and MIMO_API_KEY is set.`)
+    throw new Error(`Engine "${name}" not found. Ensure REGISTER_MIMO_TTS is not set to false.`)
   }
   return engine
 }

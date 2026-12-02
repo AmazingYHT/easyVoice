@@ -1,6 +1,7 @@
 import { createApp } from './app'
 import { AUDIO_DIR, PUBLIC_DIR, RATE_LIMIT, RATE_LIMIT_WINDOW, PORT } from './config'
 import { ttsPluginManager } from './tts/pluginManager'
+import { novelJobManager } from './novel/jobManager'
 import { logger } from './utils/logger'
 
 // Prevent a single bad request (e.g. invalid header chars) from taking down the process.
@@ -21,5 +22,6 @@ const app = createApp({
 
 app.listen(PORT, async () => {
   await ttsPluginManager.initializeEngines()
+  await novelJobManager.init()
   console.log(`Server running on port ${PORT}`)
 })

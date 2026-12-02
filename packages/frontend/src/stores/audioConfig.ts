@@ -23,9 +23,6 @@ export interface AudioConfig {
   mimoReferenceAudio: string;
   mimoReferenceMimeType: string;
   mimoReferenceFileName: string;
-  mimoApiKey: string;
-  mimoBaseUrl: string;
-  mimoModel: string;
 }
 
 // 默认配置常量
@@ -51,9 +48,6 @@ const defaultConfig: AudioConfig = {
   mimoReferenceAudio: '',
   mimoReferenceMimeType: '',
   mimoReferenceFileName: '',
-  mimoApiKey: '',
-  mimoBaseUrl: '',
-  mimoModel: '',
 };
 
 export const useAudioConfigStore = defineStore('audioConfig', () => {

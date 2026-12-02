@@ -51,6 +51,7 @@
           <template #header>
             <div class="card-header">
               <span>语音设置</span>
+              <router-link to="/settings" class="channel-manage-link">管理渠道</router-link>
             </div>
           </template>
 
@@ -62,6 +63,13 @@
                   AI 推荐
                   <Sparkles class="sparkles-icon" :size="16" :stroke-width="1.75" />
                 </el-radio-button>
+              <el-radio-button
+                v-for="channel in channels"
+                :key="channel.key"
+                :label="`channel:${channel.key}`"
+              >
+                {{ channel.name }}
+              </el-radio-button>
             </el-radio-group>
           </div>
 
@@ -151,7 +159,7 @@
             </el-form>
           </div>
 
-          <div v-else class="ai-settings">
+          <div v-else-if="audioConfig.voiceMode === 'ai'" class="ai-settings">
             <p class="ai-help">
               用大模型按角色 / 旁白自动分配音色与语速，兼容 OpenAI Chat Completions。密钥只保存在本机浏览器，生成时随请求交给 EasyVoice 服务端去调用该 API，服务端不会保存。
             </p>
@@ -186,6 +194,97 @@
                   clearable
                   :placeholder="usingServerLlm ? `默认 ${serverLlm.model}` : 'gpt-4o-mini'"
                 />
+              </el-form-item>
+            </el-form>
+          </div>
+
+          <div v-else-if="activeChannel" class="channel-settings">
+            <div class="channel-brief">
+              <span class="channel-brief-name">{{ activeChannel.name }}</span>
+              <span class="channel-brief-meta">{{ channelBriefMeta(activeChannel) }}</span>
+              <router-link to="/settings" class="channel-manage-link">修改配置</router-link>
+            </div>
+
+            <template v-if="activeChannel.provider === 'mimo'">
+              <div class="voice-mode-selector">
+                <el-radio-group v-model="audioConfig.mimoMode" size="default">
+                  <el-radio-button label="voice">基础音色</el-radio-button>
+                  <el-radio-button label="clone">声音克隆</el-radio-button>
+                  <el-radio-button label="design">声音设计</el-radio-button>
+                </el-radio-group>
+              </div>
+
+              <el-form v-if="audioConfig.mimoMode === 'voice'" label-position="top">
+                <el-form-item label="音色">
+                  <el-select v-model="audioConfig.mimoVoice" placeholder="选择音色">
+                    <el-option
+                      v-for="voice in activeChannel.voices"
+                      :key="voice.id"
+                      :label="voice.name"
+                      :value="voice.id"
+                    />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="语气指令（可选）">
+                  <el-input
+                    v-model="audioConfig.mimoInstruction"
+                    type="textarea"
+                    :rows="2"
+                    placeholder="如：声音低沉沙哑一点，带点敬佩，娓娓道来"
+                  />
+                </el-form-item>
+              </el-form>
+
+              <el-form v-else-if="audioConfig.mimoMode === 'clone'" label-position="top">
+                <el-form-item label="参考音频">
+                  <el-upload
+                    drag
+                    action="#"
+                    :auto-upload="false"
+                    :on-change="handleRefAudio"
+                    :show-file-list="!!audioConfig.mimoReferenceFileName"
+                    accept=".mp3,.wav,.m4a,.ogg,.flac,.aac"
+                    :limit="1"
+                  >
+                    <el-icon class="el-icon--upload"><upload-filled /></el-icon>
+                    <div class="el-upload__text">拖拽音频或 <em>点击上传</em></div>
+                    <template #tip>
+                      <div class="el-upload__tip">支持 mp3/wav/m4a/ogg/flac/aac（10 秒以内最佳）</div>
+                    </template>
+                  </el-upload>
+                </el-form-item>
+                <el-form-item label="语气指令（可选）">
+                  <el-input
+                    v-model="audioConfig.mimoInstruction"
+                    type="textarea"
+                    :rows="2"
+                    placeholder="如：请用开心的语气朗读"
+                  />
+                </el-form-item>
+              </el-form>
+
+              <el-form v-else label-position="top">
+                <el-form-item label="声音描述">
+                  <el-input
+                    v-model="audioConfig.mimoVoiceDescription"
+                    type="textarea"
+                    :rows="3"
+                    placeholder="如：一个温柔甜美的年轻女性声音，带自然的微笑感"
+                  />
+                </el-form-item>
+              </el-form>
+            </template>
+
+            <el-form v-else label-position="top">
+              <el-form-item label="音色">
+                <el-select v-model="audioConfig.mimoVoice" placeholder="选择音色">
+                  <el-option
+                    v-for="voice in activeChannel.voices"
+                    :key="voice.id"
+                    :label="voice.name"
+                    :value="voice.id"
+                  />
+                </el-select>
               </el-form-item>
             </el-form>
           </div>
@@ -250,8 +349,7 @@
         v-if="generating || showDoneProgress"
         class="inline-progress"
         :stroke-width="8"
-        :percentage="progressIndeterminate ? 100 : generationStore.progress"
-        :indeterminate="progressIndeterminate"
+        :percentage="generationStore.progress"
         :format="progressText"
         :color="customColors"
       />
@@ -297,6 +395,12 @@ import {
   createTaskStream,
   getLlmConfig,
 } from '@/api/tts'
+import {
+  getChannels,
+  synthesizeChannel,
+  type ChannelPublic,
+  type ChannelSynthesizeRequest,
+} from '@/api/channels'
 
 const generationStore = useGenerationStore()
 const configStore = useAudioConfigStore()
@@ -305,8 +409,8 @@ const { audioConfig } = configStore
 const streamDuration = ref<number>(0)
 
 const generating = ref(false)
-/** short texts use one request without incremental data: show an indeterminate bar */
-const progressIndeterminate = ref(false)
+/** blocking requests (channels / short texts) report no incremental data: estimate by elapsed time */
+const progressEstimated = ref(false)
 /** keep the bar visible at 100% briefly after success */
 const showDoneProgress = ref(false)
 let doneProgressTimer: ReturnType<typeof setTimeout> | undefined
@@ -321,6 +425,27 @@ const actionRow = ref<HTMLElement | null>(null)
 const voiceList = ref<Voice[]>(defaultVoiceList)
 const audioPlayerRef = ref<InstanceType<typeof StreamButton> | null>(null)
 const processor = ref<ReturnType<typeof createAudioStreamProcessor> | null>(null)
+
+const channels = ref<ChannelPublic[]>([])
+const activeChannel = computed(() => {
+  const key = audioConfig.voiceMode.startsWith('channel:')
+    ? audioConfig.voiceMode.slice('channel:'.length)
+    : ''
+  return channels.value.find((channel) => channel.key === key && channel.enabled)
+})
+const CHANNEL_PROVIDER_LABELS: Record<ChannelPublic['provider'], string> = {
+  mimo: '小米 MiMo',
+  openai: 'OpenAI 兼容',
+  google: 'Google Cloud TTS',
+}
+const channelBriefMeta = (channel: ChannelPublic) => {
+  const detail =
+    channel.model ||
+    (channel.provider === 'google' ? channel.baseUrl.replace(/^https?:\/\//, '') : '')
+  return [CHANNEL_PROVIDER_LABELS[channel.provider] || channel.provider, detail]
+    .filter(Boolean)
+    .join(' · ')
+}
 
 const languages = ref(buildLanguageOptions(defaultVoiceList))
 /** single accent for progress, matching the primary action */
@@ -425,6 +550,7 @@ const run = new GenerationRun()
 const resetGeneratingUi = () => {
   showDoneProgress.value = false
   generating.value = false
+  progressEstimated.value = false
   generationStore.updateProgress(0)
 }
 const cancelGenerate = () => {
@@ -450,10 +576,31 @@ const filteredVoices = computed(() => {
   )
 })
 
+watch(
+  () => activeChannel.value?.key,
+  () => {
+    const channel = activeChannel.value
+    if (!channel) return
+    if (!channel.voices.some((voice) => voice.id === audioConfig.mimoVoice)) {
+      updateConfig('mimoVoice', channel.defaultVoice)
+    }
+  },
+  { immediate: true }
+)
+
 /** Server-side AI endpoint (OPENAI_* env). Exposes model + host only. */
 const serverLlm = ref<LlmServerConfig>({ available: false, model: '', host: '' })
 /** No key typed and the server has its own endpoint: use it (key stays on the server). */
 const usingServerLlm = computed(() => serverLlm.value.available && !audioConfig.openaiKey.trim())
+const canUseChannel = computed(() => {
+  const channel = activeChannel.value
+  if (!channel) return false
+  if (channel.provider !== 'mimo') return !!audioConfig.mimoVoice
+  const { mimoMode, mimoVoice, mimoReferenceAudio, mimoVoiceDescription } = audioConfig
+  if (mimoMode === 'clone') return !!mimoReferenceAudio
+  if (mimoMode === 'design') return !!mimoVoiceDescription.trim()
+  return !!mimoVoice
+})
 
 const canGenerate = computed(() => {
   const { inputText, voiceMode, openaiBaseUrl, openaiKey, openaiModel, selectedVoice } = audioConfig
@@ -461,6 +608,9 @@ const canGenerate = computed(() => {
 
   if (voiceMode === 'preset') {
     return !!selectedVoice
+  }
+  if (voiceMode.startsWith('channel:')) {
+    return canUseChannel.value
   }
   if (usingServerLlm.value) return true
   return !!(openaiBaseUrl && openaiKey && openaiModel)
@@ -474,21 +624,30 @@ watch(generating, (on) => {
   if (!on) return
   const t0 = Date.now()
   elapsedSec.value = 0
-  elapsedTimer = setInterval(() => (elapsedSec.value = (Date.now() - t0) / 1000), 250)
+  elapsedTimer = setInterval(() => {
+    elapsedSec.value = (Date.now() - t0) / 1000
+    if (progressEstimated.value) {
+      // asymptote to 99% so a slow request still reads as "almost done"
+      const t = elapsedSec.value
+      generationStore.updateProgress(Math.min(99, Math.round((99 * t) / (t + 6))))
+    }
+  }, 250)
 })
 const progressText = (pct: number) => {
   const t = formatTime(elapsedSec.value)
   if (!generating.value) return `完成 · 用时 ${t}`
-  return progressIndeterminate.value ? `生成中… ${t}` : `${Math.floor(pct)}% · ${t}`
+  return `${Math.floor(pct)}% · ${t}`
 }
 
 const canPreview = computed(() => {
   const { voiceMode, selectedVoice } = audioConfig
   if (voiceMode === 'preset') {
     return !!selectedVoice
-  } else {
-    return true
   }
+  if (voiceMode.startsWith('channel:')) {
+    return canUseChannel.value
+  }
+  return true
 })
 
 const formatRate = (val: number) => {
@@ -596,6 +755,44 @@ const clearText = () => {
   updateConfig('inputText', '')
 }
 
+const handleRefAudio = (file: any) => {
+  const { name, type } = file.raw
+  const mimeMap: Record<string, string> = {
+    mp3: 'audio/mpeg',
+    wav: 'audio/wav',
+    m4a: 'audio/mp4',
+    ogg: 'audio/ogg',
+    flac: 'audio/flac',
+    aac: 'audio/aac',
+  }
+  const ext = name.split('.').pop()?.toLowerCase() || ''
+  const mimeType = mimeMap[ext] || type || 'audio/mpeg'
+  const reader = new FileReader()
+  reader.onload = (e) => {
+    const base64 = (e.target?.result as string).split(',')[1]
+    configStore.updateConfig('mimoReferenceAudio', base64)
+    configStore.updateConfig('mimoReferenceMimeType', mimeType)
+    configStore.updateConfig('mimoReferenceFileName', name)
+    ElMessage.success(`已加载参考音频: ${name}`)
+  }
+  reader.onerror = () => ElMessage.error('音频文件读取失败')
+  reader.readAsDataURL(file.raw)
+}
+
+const loadChannels = async () => {
+  try {
+    const data = await getChannels()
+    channels.value = data.channels.filter((channel) => channel.enabled)
+  } catch {
+    // channel fetch failure should not break the built-in modes
+  }
+  const valid =
+    audioConfig.voiceMode === 'preset' ||
+    audioConfig.voiceMode === 'ai' ||
+    !!activeChannel.value
+  if (!valid) updateConfig('voiceMode', 'preset')
+}
+
 const filterVoices = () => {
   const { selectedVoice } = audioConfig
   // keep the current voice when it still matches the new language/gender filter
@@ -633,21 +830,46 @@ const buildParams = (text: string) => {
   return params
 }
 
+const requestChannel = async (text: string) => {
+  const channel = activeChannel.value
+  if (!channel) throw new Error('请选择语音渠道')
+  const body: ChannelSynthesizeRequest = { text }
+  if (channel.provider === 'mimo') {
+    body.mode = audioConfig.mimoMode as 'voice' | 'clone' | 'design'
+    body.voice = audioConfig.mimoVoice
+    body.instruction = audioConfig.mimoInstruction
+    if (body.mode === 'clone') {
+      body.referenceAudio = audioConfig.mimoReferenceAudio
+      body.referenceMimeType = audioConfig.mimoReferenceMimeType
+    }
+    if (body.mode === 'design') body.voiceDescription = audioConfig.mimoVoiceDescription
+  } else {
+    body.voice = audioConfig.mimoVoice
+  }
+  return synthesizeChannel(channel.key, body)
+}
+
 const previewAudio = async () => {
   const { previewText } = audioConfig
   if (!previewText.trim() || !canPreview.value) return
   previewLoading.value = true
   try {
-    const params = buildParams(previewText)
-    const { data } = await generateTTS(params)
-    if (data?.audio) {
-      updateConfig('previewAudioUrl', data?.audio)
+    if (activeChannel.value) {
+      const data = await requestChannel(previewText.trim())
+      if (data?.audio) updateConfig('previewAudioUrl', data.audio)
+    } else {
+      const params = buildParams(previewText)
+      const { data } = await generateTTS(params)
+      if (data?.audio) {
+        updateConfig('previewAudioUrl', data?.audio)
+      }
     }
     playSuccessSound()
     setTimeout(audioPlayer?.value!.play)
   } catch (error) {
     console.error('Preview failed:', error)
-    commonErrorHandler(error)
+    if (error instanceof Error && !(error instanceof AxiosError)) ElMessage.error(error.message)
+    else commonErrorHandler(error)
   } finally {
     previewLoading.value = false
   }
@@ -656,6 +878,10 @@ const previewAudio = async () => {
 const handleGenerate = async () => {
   const { inputText } = audioConfig
   if (!inputText.trim() || !canGenerate.value) return
+  if (activeChannel.value) {
+    generateChannelAudio()
+    return
+  }
   if (langMismatch.value) {
     try {
       await ElMessageBox.confirm(
@@ -697,7 +923,7 @@ const updateAudioList = (data: GenerateResponse, runId: number) => {
   }
   const newAudioList = [...generationStore.audioList, audioItem]
   generationStore.updateAudioList(newAudioList)
-  progressIndeterminate.value = false
+  progressEstimated.value = false
   generationStore.updateProgress(100)
   showDoneProgress.value = true
   clearTimeout(doneProgressTimer)
@@ -715,7 +941,30 @@ const failRun = (runId: number, error: unknown) => {
   if (isAbortError(error)) return
   console.error('生成失败:', error)
   if (typeof error === 'string') ElMessage.error(error)
+  else if (error instanceof Error && !(error instanceof AxiosError)) ElMessage.error(error.message)
   else commonErrorHandler(error)
+}
+
+const generateChannelAudio = async () => {
+  const { inputText } = audioConfig
+  if (!inputText.trim() || !canGenerate.value) return
+
+  processor.value?.stop?.()
+  showStreamButton.value = false
+  generating.value = true
+  progressEstimated.value = true
+  generationStore.updateProgress(0)
+  const { id: runId } = run.start()
+
+  try {
+    const data = await requestChannel(inputText.trim())
+    if (!data) throw new Error('渠道未返回音频数据')
+    if (!run.isLive(runId)) return
+    generationStore.updateProgress(100)
+    updateAudioList(data as unknown as GenerateResponse, runId)
+  } catch (error) {
+    failRun(runId, error)
+  }
 }
 
 const generateAudio = async () => {
@@ -724,7 +973,7 @@ const generateAudio = async () => {
 
   processor.value?.stop?.()
   generating.value = true
-  progressIndeterminate.value = true
+  progressEstimated.value = true
   generationStore.updateProgress(0)
   const { id: runId, signal } = run.start()
 
@@ -747,7 +996,7 @@ const generateAudioTask = async () => {
   processor.value?.stop?.()
   processor.value = null
   generating.value = true
-  progressIndeterminate.value = false
+  progressEstimated.value = false
   generationStore.updateProgress(0)
   streamDuration.value = 0
   const { id: runId, signal } = run.start()
@@ -871,6 +1120,7 @@ onMounted(async () => {
   } catch (error) {
     handle429(error)
   }
+  loadChannels()
 })
 </script>
 
@@ -937,13 +1187,44 @@ onMounted(async () => {
 .voice-mode-selector {
   margin-bottom: 1rem;
 }
+.voice-mode-selector :deep(.el-radio-group) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .voice-mode-selector :deep(.el-radio-button__inner) {
   border-radius: 8px !important;
 }
 
 .voice-selector,
-.ai-settings {
+.ai-settings,
+.channel-settings {
   margin-top: 0.25rem;
+}
+
+.channel-brief {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 0.85rem;
+  font-size: 13px;
+  color: var(--ev-muted);
+}
+.channel-brief-name {
+  font-weight: 500;
+  color: var(--ev-text);
+}
+.channel-brief-meta {
+  font-size: 12.5px;
+}
+.channel-manage-link {
+  font-size: 12.5px;
+  color: var(--ev-accent);
+  text-decoration: none;
+}
+.channel-manage-link:hover {
+  text-decoration: underline;
 }
 
 .voice-option {

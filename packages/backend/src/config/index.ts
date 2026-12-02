@@ -1,5 +1,6 @@
 import dotenv from 'dotenv'
-import { resolve, join } from 'path'
+import fs from 'fs'
+import { resolve, join, dirname, isAbsolute } from 'path'
 
 dotenv.config({
   path: [
@@ -14,6 +15,29 @@ export const config = {
 export const AUDIO_DIR = join(__dirname, '..', '..', 'audio')
 export const AUDIO_CACHE_DIR = join(AUDIO_DIR, '.cache')
 export const PUBLIC_DIR = join(__dirname, '..', '..', 'public')
+export const NOVEL_DIR = join(__dirname, '..', '..', 'novel-data')
+/** Always-scanned local book directory; put .txt novels here or mount it in Docker. */
+export const NOVEL_LIBRARY_DIR = process.env.NOVEL_LIBRARY_DIR || join(NOVEL_DIR, 'library')
+
+/** Repo/app root: nearest ancestor with pnpm-workspace.yaml, else the working directory. */
+function findProjectRoot(start: string): string {
+  let dir = start
+  for (let i = 0; i < 12; i++) {
+    if (fs.existsSync(join(dir, 'pnpm-workspace.yaml'))) return dir
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return start
+}
+export const APP_ROOT = findProjectRoot(process.cwd())
+
+/** Where generated novel MP3s go by default: <project>/novel-output/<book>/<time>/ */
+export const NOVEL_OUTPUT_DIR = (() => {
+  const configured = (process.env.NOVEL_OUTPUT_DIR || '').trim()
+  if (!configured) return join(APP_ROOT, 'novel-output')
+  return isAbsolute(configured) ? configured : join(APP_ROOT, configured)
+})()
 export const ALLOWED_EXTENSIONS = new Set(['.mp3', '.wav', '.ogg', '.flac', '.srt'])
 
 export const OPENAI_BASE_URL = process.env.OPENAI_BASE_URL
@@ -34,7 +58,8 @@ export const REGISTER_OPENAI_TTS = process.env.REGISTER_OPENAI_TTS || false
 export const REGISTER_KOKORO = process.env.REGISTER_KOKORO || false
 export const TTS_KOKORO_URL = process.env.TTS_KOKORO_URL || 'http://localhost:8880/v1'
 
-export const REGISTER_MIMO_TTS = process.env.REGISTER_MIMO_TTS === 'true' || false
+// Registered by default; engines only call out when a key is supplied (page or MIMO_API_KEY).
+export const REGISTER_MIMO_TTS = process.env.REGISTER_MIMO_TTS !== 'false'
 export const MIMO_API_KEY = process.env.MIMO_API_KEY
 export const MIMO_BASE_URL = process.env.MIMO_BASE_URL || 'https://api.xiaomimimo.com/v1'
 export const MIMO_TTS_MODEL = process.env.MIMO_TTS_MODEL || 'mimo-v2.5-tts'

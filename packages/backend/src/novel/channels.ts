@@ -1,0 +1,58 @@
+import { listStoredChannels, getStoredChannel } from '../channels/store'
+import { providerMaxChars, providerVoices } from '../channels/voices'
+import type { NovelChannel, NovelChannelConfig } from './types'
+
+/** Curated Chinese voices, mirroring the old local clean_novel.py tool. */
+const EASYVOICE_VOICES = [
+  { id: 'zh-CN-XiaoxiaoNeural', name: '女声-新闻/小说' },
+  { id: 'zh-CN-XiaoyiNeural', name: '女声-卡通/小说' },
+  { id: 'zh-CN-YunjianNeural', name: '男声-体育/小说' },
+  { id: 'zh-CN-YunxiNeural', name: '男声-小说' },
+  { id: 'zh-CN-YunxiaNeural', name: '男声-卡通/小说' },
+  { id: 'zh-CN-YunyangNeural', name: '男声-新闻' },
+  { id: 'zh-CN-liaoning-XiaobeiNeural', name: '女声-东北话' },
+  { id: 'zh-CN-shaanxi-XiaoniNeural', name: '女声-陕西话' },
+  { id: 'zh-HK-HiuGaaiNeural', name: '女声-粤语(香港)' },
+  { id: 'zh-HK-HiuMaanNeural', name: '女声-粤语(香港)' },
+  { id: 'zh-HK-WanLungNeural', name: '男声-粤语(香港)' },
+]
+
+export const EASYVOICE_CHANNEL: NovelChannelConfig = {
+  key: 'easyvoice',
+  name: 'EasyVoice（内置）',
+  maxChars: 3000,
+  defaultVoice: 'zh-CN-YunxiNeural',
+  voices: EASYVOICE_VOICES,
+  provider: 'edge',
+}
+
+function toNovelChannel(key: string): NovelChannelConfig | undefined {
+  const stored = getStoredChannel(key)
+  if (!stored || !stored.enabled || !stored.supportsNovel) return undefined
+  return {
+    key: stored.key,
+    name: stored.name,
+    maxChars: providerMaxChars(stored.provider),
+    defaultVoice: stored.defaultVoice,
+    voices: providerVoices(stored.provider).map((voice) => ({ id: voice.id, name: voice.name })),
+    provider: stored.provider,
+    instruction: stored.instruction,
+  }
+}
+
+export function listNovelChannels(): NovelChannelConfig[] {
+  const custom = listStoredChannels()
+    .filter((channel) => channel.enabled && channel.supportsNovel)
+    .map((channel) => toNovelChannel(channel.key))
+    .filter((channel): channel is NovelChannelConfig => !!channel)
+  return [EASYVOICE_CHANNEL, ...custom]
+}
+
+export function getChannel(key: string): NovelChannelConfig | undefined {
+  if (key === EASYVOICE_CHANNEL.key) return EASYVOICE_CHANNEL
+  return toNovelChannel(key)
+}
+
+export function isNovelChannel(key: string): key is NovelChannel {
+  return !!getChannel(key)
+}

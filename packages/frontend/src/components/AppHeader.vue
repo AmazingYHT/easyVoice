@@ -47,6 +47,8 @@ const repo = 'https://github.com/cosin2077/easyVoice'
 const links = [
   { to: '/', label: '首页' },
   { to: '/generate', label: '生成语音' },
+  { to: '/novel', label: '小说转有声' },
+  { to: '/settings', label: '渠道设置' },
   { to: '/about', label: '关于' },
 ]
 const open = ref(false)
