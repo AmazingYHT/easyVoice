@@ -157,11 +157,26 @@
                 />
               </el-form-item>
             </el-form>
+
+            <div class="channel-save-row">
+              <el-button
+                size="small"
+                plain
+                type="primary"
+                :loading="savingEasyVoice"
+                @click="saveEasyVoiceDefaults"
+              >
+                保存为默认
+              </el-button>
+              <span class="channel-save-hint">
+                保存后，「小说转有声」的内置渠道会沿用这套音色 / 语速 / 音量 / 音调
+              </span>
+            </div>
           </div>
 
           <div v-else-if="audioConfig.voiceMode === 'ai'" class="ai-settings">
             <p class="ai-help">
-              用大模型按角色 / 旁白自动分配音色与语速，兼容 OpenAI Chat Completions。密钥只保存在本机浏览器，生成时随请求交给 EasyVoice 服务端去调用该 API，服务端不会保存。
+              用大模型按角色 / 旁白自动分配音色与语速，兼容 OpenAI Chat Completions。密钥只保存在本机浏览器，生成时随请求交给 EasyVoice 服务端去调用该 API，服务端不会保存。AI 推荐仅用于当前页生成，不参与「保存为默认」和小说转有声。
             </p>
             <div v-if="serverLlm.available" class="server-llm">
               <span class="server-llm-dot" />
@@ -272,12 +287,26 @@
                     placeholder="如：一个温柔甜美的年轻女性声音，带自然的微笑感"
                   />
                 </el-form-item>
+                <el-form-item label="语气指令（可选）">
+                  <el-input
+                    v-model="audioConfig.mimoInstruction"
+                    type="textarea"
+                    :rows="2"
+                    placeholder="如：语速稍慢，带一点微笑感"
+                  />
+                </el-form-item>
               </el-form>
             </template>
 
             <el-form v-else label-position="top">
               <el-form-item label="音色">
-                <el-select v-model="audioConfig.mimoVoice" placeholder="选择音色">
+                <el-select
+                  v-model="audioConfig.mimoVoice"
+                  placeholder="选择音色"
+                  :filterable="activeChannel.provider === 'openai'"
+                  :allow-create="activeChannel.provider === 'openai'"
+                  :default-first-option="activeChannel.provider === 'openai'"
+                >
                   <el-option
                     v-for="voice in activeChannel.voices"
                     :key="voice.id"
@@ -287,6 +316,23 @@
                 </el-select>
               </el-form-item>
             </el-form>
+
+            <div class="channel-save-row">
+              <el-button
+                size="small"
+                plain
+                type="primary"
+                :loading="savingChannelConfig"
+                @click="saveChannelVoiceConfig"
+              >
+                保存为默认
+              </el-button>
+              <span class="channel-save-hint">
+                保存后同时写入该渠道；「小说转有声」的内置渠道会使用该渠道配置<template
+                  v-if="activeChannel.provider === 'mimo' && audioConfig.mimoMode === 'design'"
+                >；声音设计保存后会生成并固定该音色</template>
+              </span>
+            </div>
           </div>
 
           <div class="preview-section">
@@ -397,9 +443,13 @@ import {
 } from '@/api/tts'
 import {
   getChannels,
+  saveEasyVoiceConfig,
   synthesizeChannel,
+  updateChannel,
+  type ChannelInput,
   type ChannelPublic,
   type ChannelSynthesizeRequest,
+  type ChannelVoiceMode,
 } from '@/api/channels'
 
 const generationStore = useGenerationStore()
@@ -427,6 +477,8 @@ const audioPlayerRef = ref<InstanceType<typeof StreamButton> | null>(null)
 const processor = ref<ReturnType<typeof createAudioStreamProcessor> | null>(null)
 
 const channels = ref<ChannelPublic[]>([])
+const savingChannelConfig = ref(false)
+const savingEasyVoice = ref(false)
 const activeChannel = computed(() => {
   const key = audioConfig.voiceMode.startsWith('channel:')
     ? audioConfig.voiceMode.slice('channel:'.length)
@@ -584,6 +636,15 @@ watch(
     if (!channel.voices.some((voice) => voice.id === audioConfig.mimoVoice)) {
       updateConfig('mimoVoice', channel.defaultVoice)
     }
+    if (channel.provider === 'mimo') {
+      updateConfig('mimoMode', channel.voiceMode || 'voice')
+      updateConfig('mimoVoiceDescription', channel.voiceDescription || '')
+      updateConfig('mimoInstruction', channel.instruction || '')
+    }
+    // Reference audio belongs to one channel; the saved copy stays on the server.
+    updateConfig('mimoReferenceAudio', '')
+    updateConfig('mimoReferenceMimeType', '')
+    updateConfig('mimoReferenceFileName', '')
   },
   { immediate: true }
 )
@@ -597,7 +658,7 @@ const canUseChannel = computed(() => {
   if (!channel) return false
   if (channel.provider !== 'mimo') return !!audioConfig.mimoVoice
   const { mimoMode, mimoVoice, mimoReferenceAudio, mimoVoiceDescription } = audioConfig
-  if (mimoMode === 'clone') return !!mimoReferenceAudio
+  if (mimoMode === 'clone') return !!mimoReferenceAudio || channel.hasReferenceAudio
   if (mimoMode === 'design') return !!mimoVoiceDescription.trim()
   return !!mimoVoice
 })
@@ -651,7 +712,7 @@ const canPreview = computed(() => {
 })
 
 const formatRate = (val: number) => {
-  return val > 0 ? `+${val}%` : `${val}%`
+  return val >= 0 ? `+${val}%` : `${val}%`
 }
 const formatVolume = (val: number) => {
   return val >= 0 ? `+${val}%` : `${val}%`
@@ -659,6 +720,24 @@ const formatVolume = (val: number) => {
 
 const formatPitch = (val: number) => {
   return val >= 0 ? `+${val}Hz` : `${val}Hz`
+}
+
+const saveEasyVoiceDefaults = async () => {
+  savingEasyVoice.value = true
+  try {
+    await saveEasyVoiceConfig({
+      voice: audioConfig.selectedVoice,
+      rate: formatRate(audioConfig.rate),
+      volume: formatVolume(audioConfig.volume),
+      pitch: formatPitch(audioConfig.pitch),
+      channelKey: null,
+    })
+    ElMessage.success('已保存为默认，小说转有声的内置渠道已更新')
+  } catch (err) {
+    ElMessage.error((err as Error).message)
+  } finally {
+    savingEasyVoice.value = false
+  }
 }
 watch(
   () => audioConfig.selectedLanguage,
@@ -838,7 +917,7 @@ const requestChannel = async (text: string) => {
     body.mode = audioConfig.mimoMode as 'voice' | 'clone' | 'design'
     body.voice = audioConfig.mimoVoice
     body.instruction = audioConfig.mimoInstruction
-    if (body.mode === 'clone') {
+    if (body.mode === 'clone' && audioConfig.mimoReferenceAudio) {
       body.referenceAudio = audioConfig.mimoReferenceAudio
       body.referenceMimeType = audioConfig.mimoReferenceMimeType
     }
@@ -847,6 +926,46 @@ const requestChannel = async (text: string) => {
     body.voice = audioConfig.mimoVoice
   }
   return synthesizeChannel(channel.key, body)
+}
+
+const saveChannelVoiceConfig = async () => {
+  const channel = activeChannel.value
+  if (!channel) return
+  const input: ChannelInput = { defaultVoice: audioConfig.mimoVoice }
+  if (channel.provider === 'mimo') {
+    const mode = audioConfig.mimoMode as ChannelVoiceMode
+    if (mode === 'clone' && !audioConfig.mimoReferenceAudio && !channel.hasReferenceAudio) {
+      ElMessage.warning('声音克隆请先上传参考音频')
+      return
+    }
+    if (mode === 'design' && !audioConfig.mimoVoiceDescription.trim()) {
+      ElMessage.warning('声音设计请先填写声音描述')
+      return
+    }
+    input.voiceMode = mode
+    input.instruction = audioConfig.mimoInstruction.trim()
+    input.voiceDescription = audioConfig.mimoVoiceDescription.trim()
+    if (audioConfig.mimoReferenceAudio) {
+      input.referenceAudio = audioConfig.mimoReferenceAudio
+      input.referenceMimeType = audioConfig.mimoReferenceMimeType
+    }
+  }
+  savingChannelConfig.value = true
+  try {
+    const saved = await updateChannel(channel.key, input)
+    const index = channels.value.findIndex((item) => item.key === saved.key)
+    if (index >= 0) channels.value[index] = saved
+    if (saved.supportsNovel) {
+      await saveEasyVoiceConfig({ channelKey: saved.key })
+      ElMessage.success('已保存为默认（同时写入该渠道），小说页的内置渠道使用该渠道配置')
+    } else {
+      ElMessage.success('已保存到该渠道；该渠道未开启小说转有声，未设为默认')
+    }
+  } catch (err) {
+    ElMessage.error((err as Error).message)
+  } finally {
+    savingChannelConfig.value = false
+  }
 }
 
 const previewAudio = async () => {
@@ -1222,6 +1341,17 @@ onMounted(async () => {
   font-size: 12.5px;
   color: var(--ev-accent);
   text-decoration: none;
+}
+.channel-save-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 0.25rem;
+}
+.channel-save-hint {
+  font-size: 12px;
+  color: var(--ev-muted);
 }
 .channel-manage-link:hover {
   text-decoration: underline;

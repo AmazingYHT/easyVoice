@@ -33,7 +33,12 @@ function prosody(value: unknown, fallback: string, pattern: RegExp): string {
 }
 
 export function listChannels(_req: Request, res: Response): void {
-  ok(res, listNovelChannels())
+  const channels = listNovelChannels().map((channel) => {
+    const copy = { ...channel }
+    delete copy.synthesisKey
+    return copy
+  })
+  ok(res, channels)
 }
 
 export function getNovelConfigHandler(_req: Request, res: Response): void {

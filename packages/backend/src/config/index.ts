@@ -58,15 +58,6 @@ export const REGISTER_OPENAI_TTS = process.env.REGISTER_OPENAI_TTS || false
 export const REGISTER_KOKORO = process.env.REGISTER_KOKORO || false
 export const TTS_KOKORO_URL = process.env.TTS_KOKORO_URL || 'http://localhost:8880/v1'
 
-// Registered by default; engines only call out when a key is supplied (page or MIMO_API_KEY).
-export const REGISTER_MIMO_TTS = process.env.REGISTER_MIMO_TTS !== 'false'
-export const MIMO_API_KEY = process.env.MIMO_API_KEY
-export const MIMO_BASE_URL = process.env.MIMO_BASE_URL || 'https://api.xiaomimimo.com/v1'
-export const MIMO_TTS_MODEL = process.env.MIMO_TTS_MODEL || 'mimo-v2.5-tts'
-export const MIMO_CLONE_MODEL = process.env.MIMO_CLONE_MODEL || 'mimo-v2.5-tts-voiceclone'
-export const MIMO_DESIGN_MODEL = process.env.MIMO_DESIGN_MODEL || 'mimo-v2.5-tts-voicedesign'
-export const MIMO_CLONE_MAX_DURATION_S = parseInt(process.env.MIMO_CLONE_MAX_DURATION_S || '10')
-export const MIMO_CLONE_MAX_FILE_SIZE_MB = parseInt(process.env.MIMO_CLONE_MAX_FILE_SIZE_MB || '50')
 export const UPLOAD_DIR = join(__dirname, '..', '..', 'uploads')
 
 export const LIMIT_TEXT_LENGTH = parseInt(process.env.LIMIT_TEXT_LENGTH || '0')

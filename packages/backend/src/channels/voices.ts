@@ -101,3 +101,14 @@ export function providerModel(provider: ChannelProvider): string {
 export function providerDefaultVoice(provider: ChannelProvider): string {
   return PROVIDER_DEFAULTS[provider].defaultVoice
 }
+
+/**
+ * Curated providers only accept their own voice ids; OpenAI-compatible vendors
+ * accept arbitrary voice ids, so a non-empty value is kept as-is.
+ */
+export function normalizeVoiceId(provider: ChannelProvider, voice: string | undefined): string {
+  const value = (voice || '').trim()
+  if (provider === 'openai') return value || providerDefaultVoice(provider)
+  const found = providerVoices(provider).find((item) => item.id === value)
+  return found ? found.id : providerDefaultVoice(provider)
+}

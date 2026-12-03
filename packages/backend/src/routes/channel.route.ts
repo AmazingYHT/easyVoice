@@ -3,6 +3,7 @@ import {
   createChannelHandler,
   deleteChannelHandler,
   listChannelsHandler,
+  saveEasyVoiceHandler,
   synthesizeChannelHandler,
   testChannelHandler,
   updateChannelHandler,
@@ -13,6 +14,7 @@ const router = Router()
 router.get('/', listChannelsHandler)
 router.post('/', createChannelHandler)
 router.post('/test', testChannelHandler)
+router.put('/builtin/easyvoice', saveEasyVoiceHandler)
 router.put('/:key', updateChannelHandler)
 router.delete('/:key', deleteChannelHandler)
 router.post('/:key/synthesize', synthesizeChannelHandler)

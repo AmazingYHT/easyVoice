@@ -4,7 +4,7 @@ import { MiMoCloneTtsEngine } from '../tts/engines/mimoCloneTts'
 import { MiMoDesignTtsEngine } from '../tts/engines/mimoDesignTts'
 import { GoogleTtsEngine } from '../tts/engines/googleTts'
 import { assertSafeOpenaiBaseUrlResolved, policyFromEnv } from '../utils/ssrf'
-import { getStoredChannel, resolveChannelApiKey } from './store'
+import { getStoredChannel, readDesignedVoice, readReferenceAudio, resolveChannelApiKey } from './store'
 import { providerMaxChars } from './voices'
 import type { StoredChannel } from './types'
 
@@ -89,30 +89,56 @@ export async function synthesizeStored(
     }
   }
 
-  const mode: ChannelMode = options.mode === 'clone' || options.mode === 'design' ? options.mode : 'voice'
+  const mode: ChannelMode =
+    options.mode === 'clone' || options.mode === 'design'
+      ? options.mode
+      : options.mode === 'voice'
+        ? 'voice'
+        : channel.voiceMode || 'voice'
   await assertSafeOpenaiBaseUrlResolved(channel.baseUrl, policyFromEnv())
 
   if (mode === 'clone') {
-    if (!options.referenceAudio) throw new Error('请上传参考音频')
+    let referenceAudio = options.referenceAudio
+    let referenceMimeType = options.referenceMimeType
+    if (!referenceAudio) {
+      const saved = readReferenceAudio(channel)
+      if (saved) {
+        referenceAudio = saved.base64
+        referenceMimeType = saved.mimeType
+      }
+    }
+    if (!referenceAudio) throw new Error('该渠道未保存参考音频，请先上传')
     // Clone/design use MiMo's dedicated models (channel.model is the base voice model).
     const engine = new MiMoCloneTtsEngine(apiKey, channel.baseUrl)
     const buffer = await engine.synthesize(text, {
       format: 'mp3',
       instruction,
-      referenceAudio: options.referenceAudio,
-      referenceMimeType: options.referenceMimeType,
-    } as any)
+      referenceAudioBase64: referenceAudio,
+      referenceMimeType,
+    })
     return { buffer, maxChars: channelMaxChars(channel) }
   }
   if (mode === 'design') {
-    const description = (options.voiceDescription || '').trim()
+    const description = (options.voiceDescription || channel.voiceDescription || '').trim()
     if (!description) throw new Error('请填写声音描述')
+    const designed = readDesignedVoice(channel)
+    if (designed) {
+      // Reuse the saved design sample so the designed voice stays stable across runs.
+      const engine = new MiMoCloneTtsEngine(apiKey, channel.baseUrl)
+      const buffer = await engine.synthesize(text, {
+        format: 'mp3',
+        instruction,
+        referenceAudioBase64: designed.base64,
+        referenceMimeType: designed.mimeType,
+      })
+      return { buffer, maxChars: channelMaxChars(channel) }
+    }
     const engine = new MiMoDesignTtsEngine(apiKey, channel.baseUrl)
     const buffer = await engine.synthesize(text, {
       format: 'mp3',
       voiceDescription: description,
       instruction,
-    } as any)
+    })
     return { buffer, maxChars: channelMaxChars(channel) }
   }
 

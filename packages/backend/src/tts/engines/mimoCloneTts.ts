@@ -4,7 +4,6 @@ import path from 'path'
 import os from 'os'
 import ffmpeg from 'fluent-ffmpeg'
 import { TTSEngine, TtsOptions } from '../types'
-import { MIMO_API_KEY, MIMO_BASE_URL, MIMO_CLONE_MODEL, MIMO_CLONE_MAX_DURATION_S } from '../../config'
 import { logger } from '../../utils/logger'
 
 const RESPONSE_FORMATS = ['wav', 'mp3', 'pcm16'] as const
@@ -62,9 +61,9 @@ export class MiMoCloneTtsEngine implements TTSEngine {
   private defaultModel: string
 
   constructor(apiKey?: string, baseUrl?: string, model?: string) {
-    this.defaultApiKey = apiKey || MIMO_API_KEY || ''
-    this.defaultBaseUrl = baseUrl || MIMO_BASE_URL || 'https://api.xiaomimimo.com/v1'
-    this.defaultModel = model || MIMO_CLONE_MODEL
+    this.defaultApiKey = apiKey || ''
+    this.defaultBaseUrl = baseUrl || 'https://api.xiaomimimo.com/v1'
+    this.defaultModel = model || 'mimo-v2.5-tts-voiceclone'
   }
 
   private resolveCredentials(options: MiMoCloneOptions) {
@@ -72,7 +71,7 @@ export class MiMoCloneTtsEngine implements TTSEngine {
     const baseUrl = options.baseUrl || this.defaultBaseUrl
     const model = options.model || this.defaultModel
     if (!apiKey) {
-      throw new Error('MiMo Clone TTS requires an API key. Please set it on the page or in .env (MIMO_API_KEY).')
+      throw new Error('MiMo Clone TTS requires an API key. Configure the MiMo channel in Settings.')
     }
     return { apiKey, baseUrl, model }
   }

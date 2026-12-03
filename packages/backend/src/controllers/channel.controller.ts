@@ -4,12 +4,14 @@ import fs from 'fs/promises'
 import { AUDIO_DIR, STATIC_DOMAIN } from '../config'
 import {
   GOOGLE_CHANNEL_KEY,
+  MIMO_CHANNEL_KEY,
   createChannel,
   deleteChannel,
   getStoredChannel,
   listStoredChannels,
   resolveChannelApiKey,
   saveBuiltinGoogle,
+  saveBuiltinMimo,
   toPublicChannel,
   updateChannel,
 } from '../channels/store'
@@ -17,23 +19,43 @@ import { channelMaxChars, synthesizeChannel, synthesizeStored } from '../channel
 import { splitText } from '../channels/text'
 import {
   normalizeProvider,
+  normalizeVoiceId,
   providerBaseUrl,
-  providerDefaultVoice,
   providerModel,
-  providerVoices,
 } from '../channels/voices'
+import { generateDesignedVoiceSample } from '../channels/designVoice'
+import { getEasyVoiceConfig, hasSavedEasyVoiceConfig, saveEasyVoiceConfig } from '../channels/easyvoice'
 import { assertSafeOpenaiBaseUrlResolved, policyFromEnv } from '../utils/ssrf'
 import { ensureDir } from '../utils'
-import type { ChannelInput, ChannelProvider, StoredChannel } from '../channels/types'
+import type { ChannelInput, StoredChannel } from '../channels/types'
 
 function builtinChannels() {
   const google = getStoredChannel(GOOGLE_CHANNEL_KEY)
+  const mimo = getStoredChannel(MIMO_CHANNEL_KEY)
+  const easyvoice = getEasyVoiceConfig()
+  const defaultChannel = easyvoice.channelKey ? getStoredChannel(easyvoice.channelKey) : undefined
   return [
     {
       key: 'easyvoice',
-      name: 'EasyVoice（预设语音）',
+      name: hasSavedEasyVoiceConfig() ? 'EasyVoice（默认）' : 'EasyVoice（预设语音）',
       provider: 'edge',
       supportsNovel: true,
+      defaultVoice: easyvoice.voice,
+      rate: easyvoice.rate,
+      pitch: easyvoice.pitch,
+      volume: easyvoice.volume,
+      defaultChannelKey: defaultChannel?.key ?? '',
+      defaultChannelName: defaultChannel?.name ?? '',
+    },
+    {
+      key: MIMO_CHANNEL_KEY,
+      name: mimo?.name || '小米 MiMo',
+      provider: 'mimo',
+      supportsNovel: mimo?.supportsNovel ?? true,
+      configured: !!mimo,
+      enabled: mimo?.enabled ?? false,
+      defaultVoice: mimo?.defaultVoice || '冰糖',
+      model: mimo?.model || 'mimo-v2.5-tts',
     },
     {
       key: GOOGLE_CHANNEL_KEY,
@@ -64,6 +86,16 @@ function channelInput(body: Record<string, unknown>): ChannelInput {
     model: typeof body.model === 'string' ? body.model : undefined,
     defaultVoice: typeof body.defaultVoice === 'string' ? body.defaultVoice : undefined,
     instruction: typeof body.instruction === 'string' ? body.instruction : undefined,
+    voiceMode:
+      body.voiceMode === 'voice' || body.voiceMode === 'clone' || body.voiceMode === 'design'
+        ? body.voiceMode
+        : undefined,
+    voiceDescription:
+      typeof body.voiceDescription === 'string' ? body.voiceDescription : undefined,
+    referenceAudio: typeof body.referenceAudio === 'string' ? body.referenceAudio : undefined,
+    referenceMimeType:
+      typeof body.referenceMimeType === 'string' ? body.referenceMimeType : undefined,
+    clearReferenceAudio: body.clearReferenceAudio === true ? true : undefined,
     supportsNovel: typeof body.supportsNovel === 'boolean' ? body.supportsNovel : undefined,
     enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
   }
@@ -82,6 +114,14 @@ export function listChannelsHandler(_req: Request, res: Response): void {
   })
 }
 
+export function saveEasyVoiceHandler(req: Request, res: Response): void {
+  try {
+    ok(res, saveEasyVoiceConfig(req.body || {}))
+  } catch (err) {
+    fail(res, err)
+  }
+}
+
 export async function createChannelHandler(req: Request, res: Response): Promise<void> {
   try {
     const input = channelInput(req.body || {})
@@ -97,7 +137,24 @@ export async function updateChannelHandler(req: Request, res: Response): Promise
     const input = channelInput(req.body || {})
     await assertChannelBaseUrl(input.baseUrl)
     const key = String(req.params.key)
-    const saved = key === GOOGLE_CHANNEL_KEY ? saveBuiltinGoogle(input) : updateChannel(key, input)
+    const previousDescription = getStoredChannel(key)?.voiceDescription
+    const saved =
+      key === GOOGLE_CHANNEL_KEY
+        ? saveBuiltinGoogle(input)
+        : key === MIMO_CHANNEL_KEY
+          ? saveBuiltinMimo(input)
+          : updateChannel(key, input)
+    if (saved.provider === 'mimo' && saved.voiceMode === 'design') {
+      const descriptionChanged = previousDescription !== saved.voiceDescription
+      if (!saved.designAudioFile || descriptionChanged) {
+        try {
+          // Design returns a new voice per call; persist one sample to freeze it.
+          await generateDesignedVoiceSample(saved)
+        } catch (err) {
+          throw new Error(`渠道已保存，但设计音色生成失败：${(err as Error).message}`)
+        }
+      }
+    }
     ok(res, toPublicChannel(saved))
   } catch (err) {
     fail(res, err)
@@ -116,11 +173,6 @@ export function deleteChannelHandler(req: Request, res: Response): void {
 function generateFileId(text: string): string {
   const safe = text.replace(/[/\\?%*:|"<>\r\n\s#]/g, '-').slice(0, 10)
   return `channel-${safe || 'audio'}-${Date.now()}.mp3`
-}
-
-function testVoice(provider: ChannelProvider, voice?: string): string {
-  const voices = providerVoices(provider)
-  return voice && voices.some((item) => item.id === voice) ? voice : providerDefaultVoice(provider)
 }
 
 /**
@@ -145,8 +197,14 @@ export async function testChannelHandler(req: Request, res: Response): Promise<v
       provider,
       baseUrl: (input.baseUrl || '').trim() || stored?.baseUrl || providerBaseUrl(provider),
       model: (input.model || '').trim() || stored?.model || providerModel(provider),
-      defaultVoice: testVoice(provider, input.defaultVoice || stored?.defaultVoice),
+      defaultVoice: normalizeVoiceId(provider, input.defaultVoice || stored?.defaultVoice),
       instruction: (input.instruction ?? stored?.instruction ?? '').trim(),
+      voiceMode: stored?.voiceMode || 'voice',
+      voiceDescription: stored?.voiceDescription || '',
+      referenceAudioFile: stored?.referenceAudioFile,
+      referenceMimeType: stored?.referenceMimeType,
+      designAudioFile: stored?.designAudioFile,
+      designMimeType: stored?.designMimeType,
       supportsNovel: stored?.supportsNovel ?? true,
       enabled: true,
       apiKeyEnc: '',
@@ -158,6 +216,8 @@ export async function testChannelHandler(req: Request, res: Response): Promise<v
       text: '你好，这是一段渠道测试语音。',
       voice: channel.defaultVoice,
       instruction: channel.instruction,
+      mode: channel.voiceMode,
+      voiceDescription: channel.voiceDescription,
     })
     ok(res, { size: buffer.length })
   } catch (err) {
@@ -165,7 +225,8 @@ export async function testChannelHandler(req: Request, res: Response): Promise<v
   }
 }
 
-export async function synthesizeChannelHandler(req: Request, res: Response): Promise<void> {  const key = String(req.params.key)
+export async function synthesizeChannelHandler(req: Request, res: Response): Promise<void> {
+  const key = String(req.params.key)
   try {
     const body = req.body || {}
     const text = typeof body.text === 'string' ? body.text.trim() : ''

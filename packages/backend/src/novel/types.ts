@@ -63,15 +63,27 @@ export interface NovelVoice {
 
 export interface NovelChannelConfig {
   key: NovelChannel
+  /** stored channel key used for synthesis when `key` is an alias (built-in default) */
+  synthesisKey?: string
+  /** display name of the channel behind an alias */
+  sourceName?: string
   name: string
   /** soft limit for one TTS request */
   maxChars: number
   defaultVoice: string
+  /** saved prosody defaults (built-in EasyVoice only) */
+  defaultRate?: string
+  defaultPitch?: string
+  defaultVolume?: string
   voices: NovelVoice[]
   /** edge = built-in EasyVoice, otherwise a custom channel provider */
   provider?: 'edge' | 'mimo' | 'openai' | 'google'
   /** channel-level style instruction (custom channels) */
   instruction?: string
+  /** MiMo only: saved synthesis mode (voice / clone / design) */
+  voiceMode?: 'voice' | 'clone' | 'design'
+  /** MiMo only: saved voice design description */
+  voiceDescription?: string
 }
 
 export type NovelJobStatus =

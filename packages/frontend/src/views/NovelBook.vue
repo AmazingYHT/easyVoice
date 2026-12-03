@@ -88,10 +88,19 @@
                   </el-radio-button>
                 </el-radio-group>
               </el-form-item>
-              <el-form-item label="音色">
-                <el-select v-model="voice" filterable class="voice-select">
-                  <el-option v-for="item in currentChannel?.voices || []" :key="item.id" :label="item.name" :value="item.id" />
-                </el-select>
+              <el-form-item :label="isVoiceSelectable ? '音色' : '渠道配置'">
+                <div v-if="isVoiceSelectable" class="voice-picker">
+                  <el-select v-model="voice" filterable class="voice-select">
+                    <el-option v-for="item in currentChannel?.voices || []" :key="item.id" :label="item.name" :value="item.id" />
+                  </el-select>
+                  <span v-if="!isEdgeChannel" class="voice-picker-hint">{{ customVoiceHint }}</span>
+                </div>
+                <div v-else class="channel-config-summary">
+                  <div v-for="row in channelConfigRows" :key="row.label" class="channel-config-row">
+                    <span class="channel-config-label">{{ row.label }}</span>
+                    <span class="channel-config-value">{{ row.value }}</span>
+                  </div>
+                </div>
               </el-form-item>
               <el-form-item v-if="isEdgeChannel" label="语速/音调">
                 <div class="prosody-row">
@@ -228,6 +237,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import NovelCover from '@/components/NovelCover.vue'
+import { useAudioConfigStore } from '@/stores/audioConfig'
 import {
   cancelJob,
   clearFinishedJobs,
@@ -272,6 +282,7 @@ const STATUS_TYPE: Record<NovelJobStatus, '' | 'success' | 'info' | 'warning' | 
 const route = useRoute()
 const router = useRouter()
 const bookId = String(route.params.id || '')
+const { audioConfig } = useAudioConfigStore()
 
 const loading = ref(true)
 const book = ref<BookDetail | null>(null)
@@ -302,6 +313,37 @@ let pollTimer: ReturnType<typeof setInterval> | undefined
 
 const currentChannel = computed(() => channels.value.find((channel) => channel.key === channelKey.value))
 const isEdgeChannel = computed(() => !currentChannel.value?.provider || currentChannel.value.provider === 'edge')
+const savedVoiceMode = computed(() =>
+  currentChannel.value?.provider === 'mimo' ? currentChannel.value.voiceMode || 'voice' : 'voice'
+)
+const isVoiceSelectable = computed(() => {
+  const channel = currentChannel.value
+  if (!channel) return false
+  if (isEdgeChannel.value) return true
+  return channel.provider !== 'mimo' || (channel.voiceMode || 'voice') === 'voice'
+})
+const customVoiceHint = computed(() => {
+  const channel = currentChannel.value
+  const source = channel?.sourceName || channel?.name || '渠道'
+  return `已加载「${source}」保存的音色，可临时调整（仅本次转换）`
+})
+const channelConfigRows = computed(() => {
+  const channel = currentChannel.value
+  if (!channel || isVoiceSelectable.value) return []
+  const rows: { label: string; value: string }[] = []
+  if (channel.sourceName) rows.push({ label: '默认渠道', value: channel.sourceName })
+  if (channel.provider === 'mimo') {
+    const modeLabel = { voice: '基础音色', clone: '声音克隆', design: '声音设计' }[savedVoiceMode.value]
+    rows.push({ label: '合成模式', value: modeLabel })
+    if (savedVoiceMode.value === 'clone') {
+      rows.push({ label: '参考音频', value: '使用渠道保存的参考音频' })
+    } else if (savedVoiceMode.value === 'design') {
+      if (channel.voiceDescription) rows.push({ label: '声音描述', value: channel.voiceDescription })
+    }
+  }
+  if (channel.instruction) rows.push({ label: '语气指令', value: channel.instruction })
+  return rows
+})
 const filteredChapters = computed(() => {
   if (!book.value) return []
   const key = chapterKeyword.value.trim().toLowerCase()
@@ -325,8 +367,15 @@ watch(filteredChapters, () => {
   if (chapterPage.value > maxPage) chapterPage.value = maxPage
 })
 
+function applyChannelDefaults(channel: NovelChannel | undefined) {
+  voice.value = channel?.defaultVoice || ''
+  rate.value = channel?.defaultRate || '+0%'
+  pitch.value = channel?.defaultPitch || '+0Hz'
+  volume.value = channel?.defaultVolume || '+0%'
+}
+
 watch(channelKey, () => {
-  voice.value = currentChannel.value?.defaultVoice || ''
+  applyChannelDefaults(currentChannel.value)
 })
 
 const isActive = (status: NovelJobStatus) => status === 'queued' || status === 'running'
@@ -372,10 +421,18 @@ async function loadBook() {
 async function loadChannels() {
   try {
     channels.value = await getChannels()
-    const preferred = currentChannel.value
-    if (preferred && !preferred.voices.some((item) => item.id === voice.value)) {
-      voice.value = preferred.defaultVoice
+    // Follow the channel last selected in the generate page (e.g. after saving
+    // a MiMo voice/clone/design config there).
+    const lastKey = audioConfig.voiceMode.startsWith('channel:')
+      ? audioConfig.voiceMode.slice('channel:'.length)
+      : ''
+    const lastChannel = lastKey ? channels.value.find((item) => item.key === lastKey) : undefined
+    if (lastChannel) {
+      channelKey.value = lastChannel.key
+      applyChannelDefaults(lastChannel)
+      return
     }
+    applyChannelDefaults(currentChannel.value)
   } catch (err) {
     ElMessage.error((err as Error).message)
   }
@@ -436,9 +493,11 @@ async function startConvert() {
   creating.value = true
   try {
     const channel = currentChannel.value
-    const voiceForChannel = channel?.voices.some((item) => item.id === voice.value)
-      ? voice.value
-      : channel?.defaultVoice || voice.value
+    // Custom voice-mode channels preload their saved voice but allow a per-job override.
+    const voiceForChannel =
+      isVoiceSelectable.value && channel?.voices.some((item) => item.id === voice.value)
+        ? voice.value
+        : channel?.defaultVoice || voice.value
     const job = await createJob(bookId, {
       channel: channelKey.value,
       voice: voiceForChannel,
@@ -672,6 +731,34 @@ onBeforeUnmount(() => {
 }
 .voice-select {
   max-width: 320px;
+}
+.voice-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.voice-picker-hint {
+  font-size: 12.5px;
+  color: var(--ev-text-muted, #9ca3af);
+}
+.channel-config-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.channel-config-row {
+  display: flex;
+  gap: 8px;
+}
+.channel-config-label {
+  flex: 0 0 64px;
+  color: var(--ev-text-muted, #9ca3af);
+}
+.channel-config-value {
+  color: var(--ev-text, #e5e7eb);
+  word-break: break-word;
 }
 .prosody-row {
   display: flex;

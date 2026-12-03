@@ -9,6 +9,8 @@
 **/novel-output
 **/data/channels.json
 **/data/channels.key
+**/data/easyvoice.json
+**/data/voice-refs/
 **/uploads
 **analysis**
 run.test.sh

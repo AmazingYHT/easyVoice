@@ -7,6 +7,7 @@ const baseURL = import.meta.env.MODE === 'development' ? DEV_URL : `${PROD_ROOT}
 const api = axios.create({ baseURL, timeout: 180000 })
 
 export type ChannelProvider = 'mimo' | 'openai' | 'google'
+export type ChannelVoiceMode = 'voice' | 'clone' | 'design'
 
 export interface ChannelVoice {
   id: string
@@ -16,11 +17,30 @@ export interface ChannelVoice {
 export interface BuiltinChannel {
   key: string
   name: string
-  provider: 'edge' | 'google'
+  provider: 'edge' | 'mimo' | 'google'
   supportsNovel: boolean
-  /** google only: an API key has been saved */
+  /** easyvoice only: saved preset defaults */
+  defaultVoice?: string
+  rate?: string
+  pitch?: string
+  volume?: string
+  /** easyvoice only: stored channel currently saved as the built-in default */
+  defaultChannelKey?: string
+  defaultChannelName?: string
+  /** mimo only: saved model */
+  model?: string
+  /** mimo / google: an API key has been saved */
   configured?: boolean
   enabled?: boolean
+}
+
+export interface EasyVoiceConfigInput {
+  voice?: string
+  rate?: string
+  pitch?: string
+  volume?: string
+  /** null/empty clears the delegation and falls back to built-in Edge */
+  channelKey?: string | null
 }
 
 export interface ChannelPublic {
@@ -31,6 +51,9 @@ export interface ChannelPublic {
   model: string
   defaultVoice: string
   instruction: string
+  voiceMode: ChannelVoiceMode
+  voiceDescription: string
+  hasReferenceAudio: boolean
   supportsNovel: boolean
   enabled: boolean
   voices: ChannelVoice[]
@@ -45,6 +68,12 @@ export interface ChannelInput {
   model?: string
   defaultVoice?: string
   instruction?: string
+  voiceMode?: ChannelVoiceMode
+  voiceDescription?: string
+  /** base64 reference audio for MiMo voice clone */
+  referenceAudio?: string
+  referenceMimeType?: string
+  clearReferenceAudio?: boolean
   supportsNovel?: boolean
   enabled?: boolean
 }
@@ -107,6 +136,11 @@ export const createChannel = (input: ChannelInput) =>
 
 export const updateChannel = (key: string, input: ChannelInput) =>
   request<ChannelPublic>(() => api.put(`/${key}`, input))
+
+export const saveEasyVoiceConfig = (input: EasyVoiceConfigInput) =>
+  request<{ voice: string; rate: string; pitch: string; volume: string; channelKey?: string }>(() =>
+    api.put('/builtin/easyvoice', input)
+  )
 
 export const testChannel = (input: ChannelTestInput) =>
   request<{ size: number }>(() => api.post('/test', input, { timeout: 0 }))

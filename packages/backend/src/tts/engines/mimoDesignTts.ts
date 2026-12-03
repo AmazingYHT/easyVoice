@@ -1,6 +1,5 @@
 import { Readable } from 'stream'
 import { TTSEngine, TtsOptions } from '../types'
-import { MIMO_API_KEY, MIMO_BASE_URL, MIMO_DESIGN_MODEL } from '../../config'
 import { logger } from '../../utils/logger'
 
 const RESPONSE_FORMATS = ['wav', 'mp3', 'pcm16'] as const
@@ -18,9 +17,9 @@ export class MiMoDesignTtsEngine implements TTSEngine {
   private defaultModel: string
 
   constructor(apiKey?: string, baseUrl?: string, model?: string) {
-    this.defaultApiKey = apiKey || MIMO_API_KEY || ''
-    this.defaultBaseUrl = baseUrl || MIMO_BASE_URL || 'https://api.xiaomimimo.com/v1'
-    this.defaultModel = model || MIMO_DESIGN_MODEL
+    this.defaultApiKey = apiKey || ''
+    this.defaultBaseUrl = baseUrl || 'https://api.xiaomimimo.com/v1'
+    this.defaultModel = model || 'mimo-v2.5-tts-voicedesign'
   }
 
   private resolveCredentials(options: MiMoDesignOptions) {
@@ -28,7 +27,7 @@ export class MiMoDesignTtsEngine implements TTSEngine {
     const baseUrl = options.baseUrl || this.defaultBaseUrl
     const model = options.model || this.defaultModel
     if (!apiKey) {
-      throw new Error('MiMo Design TTS requires an API key. Please set it on the page or in .env (MIMO_API_KEY).')
+      throw new Error('MiMo Design TTS requires an API key. Configure the MiMo channel in Settings.')
     }
     return { apiKey, baseUrl, model }
   }

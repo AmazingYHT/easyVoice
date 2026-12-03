@@ -162,7 +162,7 @@ async function appendProviderChapter(
     if (hooks.isCancelled()) throw new NovelJobCancelled()
     const { buffer } = await safeRunWithRetry(
       () =>
-        synthesizeChannel(job.channel, {
+        synthesizeChannel(channel.synthesisKey || job.channel, {
           text: chunk,
           voice: job.voice,
           instruction: channel.instruction,

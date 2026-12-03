@@ -16,6 +16,10 @@
 
 - **支持自定义多角色配音**
 
+- **支持渠道扩展：小米 MiMo、OpenAI 兼容、Google Cloud TTS**
+
+- **支持整本小说转有声书（章节选择、后台任务、实时进度）**
+
 无论你是想听小说、为创作配音，还是打造个性化音频，EasyVoice 都是你的最佳助手！
 
 **你可以轻松的将 EasyVoice 部署到你的云服务器或者本地！**
@@ -42,6 +46,10 @@
   通过 AI 智能推荐最适合的语音配置，省心又贴心。  
 - **试听功能** 🎧  
   生成前可试听效果，确保每一句都如你所愿！  
+- **渠道管理** 🔌  
+  内置 EasyVoice（Edge TTS）、小米 MiMo 与 Google Cloud TTS，也可添加 OpenAI 兼容渠道；API Key 在服务端加密保存。  
+- **小说转有声** 📚  
+  扫描/导入本地 `.txt` 小说，选择章节生成 MP3，支持后台任务、实时进度与试听下载。  
 
 ## Screenshots📸
 
@@ -54,10 +62,17 @@
 
 ```bash
 # 极简运行，你可以通过 -e 指定环境变量
-docker run -d -p 3000:3000 -v $(pwd)/audio:/app/audio cosincox/easyvoice:latest
+# data 目录用于保存渠道配置（含加密后的 API Key），务必挂载，否则容器重建后配置丢失
+docker run -d -p 3000:3000 \
+  -e CHANNELS_SECRET=<用 openssl rand -hex 32 生成的随机串> \
+  -v $(pwd)/audio:/app/audio \
+  -v $(pwd)/data:/app/data \
+  -v $(pwd)/novel-data:/app/novel-data \
+  -v $(pwd)/novel-output:/app/novel-output \
+  cosincox/easyvoice:latest
 ```
 
-or 将仓库克隆到本地，使用 Docker Compose 一键运行！
+or 将仓库克隆到本地，使用 Docker Compose 一键运行（已包含 `data`、`novel-data`、`novel-output` 挂载，`CHANNELS_SECRET` 从 `.env` 读取）：
 
 ```bash
 docker-compose up -d
@@ -89,6 +104,19 @@ pnpm start
 
 - Docker 部署： 保存在挂载的 `audio` 目录下
 - Node.js 运行保存在 `./packages/backend/audio` 目录下
+
+### 4. 配置与数据目录
+
+| 内容 | 默认位置（Node.js） | 容器内位置 | 是否需挂载 |
+| --- | --- | --- | --- |
+| 渠道配置（含加密 API Key） | `packages/backend/data/channels.json` | `/app/data` | 需要，否则重建容器后丢失 |
+| MiMo 克隆参考音频 | `packages/backend/data/voice-refs/` | `/app/data/voice-refs` | 随 `/app/data` 一起挂载 |
+| 内置默认（Edge 预设或指定渠道） | `packages/backend/data/easyvoice.json` | `/app/data/easyvoice.json` | 随 `/app/data` 一起挂载 |
+| 小说书库与生成记录 | `packages/backend/novel-data/` | `/app/novel-data` | 需要 |
+| 小说有声输出 | `novel-output/<书名>/<时间>/` | `/app/novel-output` | 需要 |
+| 音频与字幕 | `packages/backend/audio/` | `/app/audio` | 需要 |
+
+渠道 API Key 使用 **AES-256-GCM** 加密保存，加密密钥来自环境变量 `CHANNELS_SECRET`；未配置时回退为自动生成的 `data/channels.key`（仅建议本地开发使用）。
 
 ## 高级
 
@@ -200,15 +228,44 @@ curl -X POST http://localhost:3000/api/v1/tts/generateJson \
 - volume: 音量调整，百分比形式，默认 +0%（正常），如 "+20%"（增 20%），"-10%"（减 10%）。
 - pitch: 音调调整，默认 +0Hz（正常），如 "+10Hz"（提高 10 赫兹），"-5Hz"（降低 5 赫兹）。
 
-### 接入其他 TTS 服务
+### 小说转有声
 
-- TODO
+1. 将 `.txt` 小说放进扫描目录（`NOVEL_LIBRARY_DIR`，默认 `novel-data/library`），或在页面中导入
+2. 打开「小说转有声」→ 书架 → 选择书名，勾选要生成的章节
+3. 选择渠道与音色，设置每 N 章合成一个文件，点击「生成 MP3」
+4. 任务在后台执行（可离开页面），进度按章节与分段实时更新；完成后可试听、下载，文件保存到 `NOVEL_OUTPUT_DIR`
+
+- 内置 EasyVoice 渠道按段落智能分角，支持多音色与停顿标记；自定义渠道按文本长度自动分块合成
+- 生成记录可以清理，已生成的音频文件会保留在输出目录中
+
+### 接入其他 TTS 服务（渠道管理）
+
+在页面右上角进入「设置 → 渠道设置」（`/settings`）。保存后，生成语音页与小说转有声页都会直接列出这些渠道：
+
+| 渠道 | 说明 |
+| --- | --- |
+| EasyVoice（预设语音 / 默认） | Edge TTS，免费；支持语速/音调/多角色与字幕。保存默认后显示为「EasyVoice（默认）」 |
+| Google Cloud TTS（内置） | 在「内置渠道」中填写 API Key 后可用，需先在 Google Cloud 控制台启用 Text-to-Speech API |
+| 小米 MiMo（内置） | 在「内置渠道」中填写 API Key 后使用；支持基础音色、声音克隆、声音设计（保存后会固定设计音色） |
+| OpenAI 兼容 | 任何兼容 `POST {baseUrl}/audio/speech` 的服务，模型与音色都可填写厂商自定义 ID |
+
+使用要点：
+
+- API Key 在服务端加密保存（`data/channels.json`），页面与接口都不会回显；编辑时 Key 留空表示保持不变
+- 每个渠道都有「测试」按钮，可直接用已保存的 Key 合成一句测试语音
+- 小米 MiMo 的声音克隆 / 声音设计会自动使用 MiMo 的专用模型；基础音色默认 `mimo-v2.5-tts`
+- MiMo 声音设计每次调用都会生成新音色，因此「保存为默认」时会先用描述生成一小段样本（`data/voice-refs/mimo.design.mp3`），之后统一用该样本克隆，保证试听、生成与小说转有声的音色一致；修改描述并重新保存会重新生成样本
+- 内置默认：在生成页任选一个渠道并调好配置后点击「保存为默认」（预设语音保存 Edge 参数；自定义渠道会同时写入该渠道并设为默认）。小说转有声页的内置渠道在未保存时显示为「EasyVoice（预设语音）」，保存后显示为「EasyVoice（默认）」。默认是 Edge 预设时沿用音色/语速/音量/音调；默认指定了某个渠道时，小说页会展示并直接按该渠道保存的音色 / 克隆 / 设计配置合成（保存在 `data/easyvoice.json`）
+- 在「生成语音」页选好音色（MiMo 还可选声音克隆/声音设计）后点击「保存为默认」；默认音色、参考音频与声音描述会保存在服务端（参考音频在 `data/voice-refs/`），并同时写入该渠道
+- 小说转有声页默认跟随「生成语音」页最后选中的渠道；自定义渠道会先载入服务端保存的音色，基础音色模式可在本页临时调整（只影响本次转换），克隆 / 设计模式只读展示渠道配置
+- 「允许小说转有声」开关控制该渠道是否出现在小说页；关闭后仅在生成语音页可选
+- 自定义渠道的 `baseUrl` 与 AI 推荐的 `openaiBaseUrl` 一样受 SSRF 防护限制（见下方「环境变量」）
 
 ## 技术实现 🛠️
 
 - **前端**：Vue 3 + TypeScript + Element Plus 🌐  
 - **后端**：Node.js + Express + TypeScript ⚡  
-- **语音合成**：Microsoft Azure TTS(更多引擎接入中) + OpenAI(OpenAI 兼容即可) + ffmpeg 🎤  
+- **语音合成**：Microsoft Azure TTS（Edge） + OpenAI 兼容 + 小米 MiMo + Google Cloud TTS + ffmpeg 🎤  
 - **部署**：Node.js + Docker + Docker Compose 🐳  
 
 ## 快速开发 🚀
@@ -246,9 +303,13 @@ pnpm dev
 | `EDGE_API_LIMIT`   | `3`                           | Edge-TTS API 并发数           |
 | `TASK_TTL_MS`      | `3600000`                     | `/create` 任务完成后可查询的保留时长（毫秒） |
 | `ALLOW_PRIVATE_OPENAI_URL` | `false`               | 是否允许**用户在网页/API 中填写**的 OpenAI API 地址指向本机/内网（如 `http://127.0.0.1:11434/v1`、`192.168.x.x`）。仅在自托管、服务不对公网开放时设为 `true` |
+| `CHANNELS_SECRET`  | -                             | 渠道 API Key 的服务端加密密钥（推荐必配，可用 `openssl rand -hex 32` 生成）。多实例部署必须保持一致；未配置时回退到自动生成的 `data/channels.key` |
+| `NOVEL_LIBRARY_DIR`| `<项目>/novel-data/library`   | 小说扫描目录，存放 `.txt` 小说 |
+| `NOVEL_OUTPUT_DIR` | `<项目>/novel-output`         | 小说有声输出目录，可填绝对路径或相对项目根目录的路径 |
 
 - **AI 推荐**：同时配置了 `OPENAI_BASE_URL`、`OPENAI_API_KEY`、`MODEL_NAME` 后，网页的「AI 推荐」里会显示「服务器已配置 AI：模型 · 域名」，Key 留空就能直接用（Key 不会下发到浏览器）。服务端 Key 只会发给 `OPENAI_BASE_URL`；用户自己填了别的 API 地址时，必须同时填自己的 Key。
 - **API 地址安全（SSRF 防护）**：用户自己填写的 `openaiBaseUrl` 只能是 http/https 公网地址；指向本机、内网、链路本地、云厂商元数据（如 `169.254.169.254`）等地址会被拒绝（HTTP 400），服务端会先解析域名校验 IP，并把连接固定到校验过的 IP（防 DNS rebinding），且不跟随重定向。服务器自己配置的 `OPENAI_BASE_URL` 不受此限制，本地大模型直接写在 `OPENAI_BASE_URL` 里即可；若确实需要让用户填写内网地址，设置 `ALLOW_PRIVATE_OPENAI_URL=true`（元数据等保留地址仍会被拦截）。
+- **渠道加密密钥**：配置 `CHANNELS_SECRET` 后，服务启动时会自动把已用 `data/channels.key` 加密的 Key 重新加密，并删除旧密钥文件。更换 `CHANNELS_SECRET` 会导致已保存的 Key 无法解密，需要重新填写。
 - **配置文件**：可在 `.env` 或 `packages/backend/.env` 中设置，优先级为 `packages/backend/.env > .env`。  
 - **Docker 配置**：通过 `-e` 参数传入环境变量，如上文示例。
 
@@ -263,8 +324,14 @@ pnpm dev
 - **Q: 速度太慢？**
 - A: AI 推荐配音需要把输入的文本分段、然后让 AI 分析、推荐每一分段的配音参数，最后再生成音频、拼接。速度会比直接用 Edge-TTS慢。你可以更换相应更快的大模型，或者尝试调节 Edge-TTS 的并发参数：EDGE_API_LIMIT为更大的值(10 以下)，注意并发太高可能会有限制。
 
+- **Q: 渠道 API Key 存在哪里？升级镜像会丢吗？**
+- A: 存在服务端的 `data/channels.json`（AES-256-GCM 加密，密钥为环境变量 `CHANNELS_SECRET`）。Docker 部署务必挂载 `/app/data`，并保证 `CHANNELS_SECRET` 不变；迁移时只需带走 `data/channels.json` 和同一个 `CHANNELS_SECRET`。
+
+- **Q: 小说转有声的音频文件在哪里？**
+- A: 默认在 `NOVEL_OUTPUT_DIR`（`<项目>/novel-output/<书名>/<生成时间>_<任务尾号>/`），Docker 下对应挂载的 `/app/novel-output`。生成记录保存在 `novel-data`，清理记录不会删除已生成的音频文件。
+
 ## Tips
 
 - 当前主要通过 Edge-TTS API 提供免费语音合成。  
 
-- 未来计划支持官方 API、Google TTS、声音克隆等功能。
+- 已支持 Google Cloud TTS、小米 MiMo（含声音克隆/声音设计）与任意 OpenAI 兼容 TTS 渠道，更多引擎持续接入中。

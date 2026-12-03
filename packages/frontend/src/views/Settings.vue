@@ -15,17 +15,25 @@
           <div class="channel-name">
             {{ channel.name }}
             <el-tag size="small" type="info">内置</el-tag>
-            <template v-if="channel.provider === 'google'">
+            <template v-if="channel.provider === 'google' || channel.provider === 'mimo'">
               <el-tag v-if="channel.configured" size="small" type="success">已配置</el-tag>
               <el-tag v-else size="small" type="warning">未配置</el-tag>
             </template>
           </div>
           <div class="channel-meta">
-            <template v-if="channel.provider === 'edge'">Edge TTS · 免费 · 支持小说转有声</template>
-            <template v-else>Google Cloud TTS · {{ googleChannelMeta(channel) }}</template>
+            <template v-if="channel.provider === 'edge'">
+              Edge TTS · 免费 · 支持小说转有声
+              <template v-if="channel.defaultChannelName">
+                · 当前默认「{{ channel.defaultChannelName }}」
+              </template>
+            </template>
+            <template v-else-if="channel.provider === 'google'">
+              Google Cloud TTS · {{ googleChannelMeta(channel) }}
+            </template>
+            <template v-else>小米 MiMo · {{ mimoChannelMeta(channel) }}</template>
           </div>
         </div>
-        <div v-if="channel.provider === 'google'" class="channel-actions">
+        <div v-if="channel.provider !== 'edge'" class="channel-actions">
           <el-button
             v-if="channel.configured"
             text
@@ -35,7 +43,7 @@
           >
             测试
           </el-button>
-          <el-button text size="small" @click="openBuiltinGoogle">
+          <el-button text size="small" @click="openBuiltin(channel)">
             {{ channel.configured ? '编辑' : '配置' }}
           </el-button>
         </div>
@@ -45,7 +53,7 @@
     <div class="section-title">自定义渠道</div>
     <div v-loading="loading" class="channel-list">
       <div v-if="!customChannels.length && !loading" class="empty">
-        <p>还没有自定义渠道。可添加小米 MiMo 或 OpenAI 兼容的 TTS 服务。</p>
+        <p>还没有自定义渠道。可添加 OpenAI 兼容的 TTS 服务。</p>
       </div>
       <div v-for="channel in customChannels" :key="channel.key" class="channel-card">
         <div class="channel-main">
@@ -80,14 +88,13 @@
 
     <el-dialog
       v-model="dialogVisible"
-      :title="builtinGoogle ? '配置 Google Cloud TTS' : editingKey ? '编辑渠道' : '添加渠道'"
+      :title="dialogTitle"
       width="520px"
       :close-on-click-modal="false"
     >
       <el-form label-position="top">
-        <el-form-item v-if="!builtinGoogle" label="渠道类型">
+        <el-form-item v-if="!builtinGoogle && !builtinMimo" label="渠道类型">
           <el-radio-group v-model="form.provider" :disabled="!!editingKey">
-            <el-radio-button label="mimo">小米 MiMo</el-radio-button>
             <el-radio-button label="openai">OpenAI 兼容</el-radio-button>
           </el-radio-group>
         </el-form-item>
@@ -130,7 +137,13 @@
           </div>
         </el-form-item>
         <el-form-item label="默认音色">
-          <el-select v-model="form.defaultVoice" placeholder="选择音色">
+          <el-select
+            v-model="form.defaultVoice"
+            placeholder="选择音色"
+            :filterable="form.provider === 'openai'"
+            :allow-create="form.provider === 'openai'"
+            :default-first-option="form.provider === 'openai'"
+          >
             <el-option
               v-for="voice in providerInfo.voices"
               :key="voice.id"
@@ -138,6 +151,9 @@
               :value="voice.id"
             />
           </el-select>
+          <div v-if="form.provider === 'openai'" class="field-hint">
+            其他厂商可使用自定义音色 ID，填入后原样发送
+          </div>
         </el-form-item>
         <el-form-item v-if="form.provider === 'mimo'" label="语气指令（可选，小说合成也会使用）">
           <el-input
@@ -262,14 +278,15 @@ const channels = ref<ChannelPublic[]>([])
 const dialogVisible = ref(false)
 const editingKey = ref('')
 const builtinGoogle = ref(false)
+const builtinMimo = ref(false)
 
 const form = reactive({
-  provider: 'mimo' as ChannelProvider,
+  provider: 'openai' as ChannelProvider,
   name: '',
   apiKey: '',
   baseUrl: '',
   model: '',
-  defaultVoice: '冰糖',
+  defaultVoice: 'alloy',
   instruction: '',
   supportsNovel: true,
 })
@@ -277,12 +294,25 @@ const form = reactive({
 const providerInfo = computed(() => PROVIDER_INFO[form.provider])
 const providerLabel = (provider: ChannelProvider) => PROVIDER_INFO[provider]?.label || provider
 const googleChannel = computed(() => channels.value.find((channel) => channel.key === 'google'))
-const customChannels = computed(() => channels.value.filter((channel) => channel.key !== 'google'))
+const mimoChannel = computed(() => channels.value.find((channel) => channel.key === 'mimo'))
+const customChannels = computed(() =>
+  channels.value.filter((channel) => channel.key !== 'google' && channel.key !== 'mimo')
+)
 const googleChannelMeta = (channel: BuiltinChannel) => {
   if (!channel.configured) return '需填写 API Key 后使用'
   const detail = channel.supportsNovel ? '小说可用' : '仅生成语音'
   return `${detail} · 默认音色 ${googleChannel.value?.defaultVoice || '—'}`
 }
+const mimoChannelMeta = (channel: BuiltinChannel) => {
+  if (!channel.configured) return '需填写 API Key 后使用'
+  const detail = channel.supportsNovel ? '小说可用' : '仅生成语音'
+  return `${detail} · 默认音色 ${mimoChannel.value?.defaultVoice || channel.defaultVoice || '—'}`
+}
+const dialogTitle = computed(() => {
+  if (builtinGoogle.value) return '配置 Google Cloud TTS'
+  if (builtinMimo.value) return '配置小米 MiMo'
+  return editingKey.value ? '编辑渠道' : '添加渠道'
+})
 
 const load = async () => {
   loading.value = true
@@ -309,12 +339,14 @@ const resetForm = (provider: ChannelProvider = 'mimo') => {
 }
 const openAdd = () => {
   builtinGoogle.value = false
+  builtinMimo.value = false
   editingKey.value = ''
-  resetForm('mimo')
+  resetForm('openai')
   dialogVisible.value = true
 }
 const openEdit = (channel: ChannelPublic) => {
   builtinGoogle.value = false
+  builtinMimo.value = false
   editingKey.value = channel.key
   form.provider = channel.provider
   form.name = channel.name
@@ -327,6 +359,7 @@ const openEdit = (channel: ChannelPublic) => {
   dialogVisible.value = true
 }
 const openBuiltinGoogle = () => {
+  builtinMimo.value = false
   builtinGoogle.value = true
   const channel = googleChannel.value
   if (channel) {
@@ -346,6 +379,31 @@ const openBuiltinGoogle = () => {
   }
   dialogVisible.value = true
 }
+const openBuiltinMimo = () => {
+  builtinGoogle.value = false
+  builtinMimo.value = true
+  const channel = mimoChannel.value
+  if (channel) {
+    editingKey.value = channel.key
+    form.provider = 'mimo'
+    form.name = channel.name
+    form.apiKey = ''
+    form.baseUrl = channel.baseUrl
+    form.model = channel.model
+    form.defaultVoice = channel.defaultVoice
+    form.instruction = channel.instruction
+    form.supportsNovel = channel.supportsNovel
+  } else {
+    editingKey.value = ''
+    resetForm('mimo')
+    form.name = '小米 MiMo'
+  }
+  dialogVisible.value = true
+}
+const openBuiltin = (channel: BuiltinChannel) => {
+  if (channel.provider === 'mimo') openBuiltinMimo()
+  else if (channel.provider === 'google') openBuiltinGoogle()
+}
 
 const save = async () => {
   saving.value = true
@@ -361,6 +419,7 @@ const save = async () => {
     }
     if (form.apiKey.trim()) input.apiKey = form.apiKey.trim()
     if (builtinGoogle.value) await updateChannel('google', input)
+    else if (builtinMimo.value) await updateChannel('mimo', input)
     else if (editingKey.value) await updateChannel(editingKey.value, input)
     else await createChannel(input)
     ElMessage.success('渠道已保存')
@@ -377,7 +436,7 @@ const runTest = async () => {
   testing.value = true
   try {
     const input: ChannelTestInput = {
-      key: builtinGoogle.value ? 'google' : editingKey.value || undefined,
+      key: builtinGoogle.value ? 'google' : builtinMimo.value ? 'mimo' : editingKey.value || undefined,
       provider: form.provider,
       apiKey: form.apiKey.trim() || undefined,
       baseUrl: form.baseUrl.trim() || undefined,

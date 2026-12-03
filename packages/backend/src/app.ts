@@ -6,6 +6,7 @@ import { setupRoutes } from './routes'
 import { registerEngines } from './tts/engines'
 import { ttsPluginManager } from './tts/pluginManager'
 import { errorHandler } from './middleware/error.middleware'
+import { migrateBuiltinChannels } from './channels/builtin'
 
 // 应用配置接口
 interface AppConfig {
@@ -32,6 +33,8 @@ export function createApp(config: AppConfig): Application {
 
   // 应用中间件
   Object.values(middleware).forEach((mw) => app.use(mw))
+
+  migrateBuiltinChannels()
 
   // 配置路由
   setupRoutes(app)

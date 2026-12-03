@@ -66,11 +66,22 @@ export interface NovelVoice {
 export interface NovelChannel {
   key: NovelChannelKey
   name: string
+  /** display name of the channel behind the built-in default alias */
+  sourceName?: string
   maxChars: number
   defaultVoice: string
+  /** saved prosody defaults (built-in EasyVoice only) */
+  defaultRate?: string
+  defaultPitch?: string
+  defaultVolume?: string
   voices: NovelVoice[]
   /** edge = built-in EasyVoice; custom channels ignore rate/pitch/volume */
   provider?: 'edge' | 'mimo' | 'openai' | 'google'
+  /** MiMo only: saved synthesis mode shared with the generate page */
+  voiceMode?: 'voice' | 'clone' | 'design'
+  voiceDescription?: string
+  /** channel-level style instruction (custom channels) */
+  instruction?: string
 }
 
 export interface NovelOutput {

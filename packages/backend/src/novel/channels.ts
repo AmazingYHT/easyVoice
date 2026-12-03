@@ -1,4 +1,5 @@
 import { listStoredChannels, getStoredChannel } from '../channels/store'
+import { getEasyVoiceConfig, hasSavedEasyVoiceConfig } from '../channels/easyvoice'
 import { providerMaxChars, providerVoices } from '../channels/voices'
 import type { NovelChannel, NovelChannelConfig } from './types'
 
@@ -17,13 +18,38 @@ const EASYVOICE_VOICES = [
   { id: 'zh-HK-WanLungNeural', name: '男声-粤语(香港)' },
 ]
 
-export const EASYVOICE_CHANNEL: NovelChannelConfig = {
-  key: 'easyvoice',
-  name: 'EasyVoice（内置）',
-  maxChars: 3000,
-  defaultVoice: 'zh-CN-YunxiNeural',
-  voices: EASYVOICE_VOICES,
-  provider: 'edge',
+export function easyVoiceChannel(): NovelChannelConfig {
+  const config = getEasyVoiceConfig()
+  const label = hasSavedEasyVoiceConfig() ? 'EasyVoice（默认）' : 'EasyVoice（预设语音）'
+  if (config.channelKey) {
+    const stored = getStoredChannel(config.channelKey)
+    if (stored && stored.enabled && stored.supportsNovel) {
+      return {
+        key: 'easyvoice',
+        synthesisKey: stored.key,
+        sourceName: stored.name,
+        name: label,
+        maxChars: providerMaxChars(stored.provider),
+        defaultVoice: stored.defaultVoice,
+        voices: providerVoices(stored.provider).map((voice) => ({ id: voice.id, name: voice.name })),
+        provider: stored.provider,
+        instruction: stored.instruction,
+        voiceMode: stored.voiceMode || 'voice',
+        voiceDescription: stored.voiceDescription || '',
+      }
+    }
+  }
+  return {
+    key: 'easyvoice',
+    name: label,
+    maxChars: 3000,
+    defaultVoice: config.voice,
+    defaultRate: config.rate,
+    defaultPitch: config.pitch,
+    defaultVolume: config.volume,
+    voices: EASYVOICE_VOICES,
+    provider: 'edge',
+  }
 }
 
 function toNovelChannel(key: string): NovelChannelConfig | undefined {
@@ -37,6 +63,8 @@ function toNovelChannel(key: string): NovelChannelConfig | undefined {
     voices: providerVoices(stored.provider).map((voice) => ({ id: voice.id, name: voice.name })),
     provider: stored.provider,
     instruction: stored.instruction,
+    voiceMode: stored.voiceMode || 'voice',
+    voiceDescription: stored.voiceDescription || '',
   }
 }
 
@@ -45,11 +73,11 @@ export function listNovelChannels(): NovelChannelConfig[] {
     .filter((channel) => channel.enabled && channel.supportsNovel)
     .map((channel) => toNovelChannel(channel.key))
     .filter((channel): channel is NovelChannelConfig => !!channel)
-  return [EASYVOICE_CHANNEL, ...custom]
+  return [easyVoiceChannel(), ...custom]
 }
 
 export function getChannel(key: string): NovelChannelConfig | undefined {
-  if (key === EASYVOICE_CHANNEL.key) return EASYVOICE_CHANNEL
+  if (key === 'easyvoice') return easyVoiceChannel()
   return toNovelChannel(key)
 }
 
