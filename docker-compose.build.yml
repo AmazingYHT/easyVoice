@@ -21,6 +21,8 @@ services:
       - OPENAI_BASE_URL=https://openrouter.ai/api/v1/
       # 渠道 API Key 的服务端加密密钥；不填会回退到容器内自动生成的 data/channels.key
       - CHANNELS_SECRET=${CHANNELS_SECRET:-}
+      # Node 堆上限（MB），限制常驻内存；扫描超大 PDF/压缩包内存不足时可调大
+      - NODE_OPTIONS=--max-old-space-size=${NODE_MAX_OLD_SPACE_MB:-512}
       # 小说书库 / 有声输出目录：留空使用容器内默认（/app/novel-data/library、/app/novel-output）
       # 可在 .env 中设置这两个变量，这里负责转发进容器
       - NOVEL_LIBRARY_DIR=${NOVEL_LIBRARY_DIR:-}

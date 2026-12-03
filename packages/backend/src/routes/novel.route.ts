@@ -3,6 +3,7 @@ import {
   addLibrarySourceHandler,
   addOutputDirHandler,
   cancelJobHandler,
+  cancelScanHandler,
   clearBooksHandler,
   clearFinishedJobsHandler,
   createBookHandler,
@@ -23,6 +24,8 @@ import {
   removeOutputDirHandler,
   restoreExcludedHandler,
   scanLibraryHandler,
+  scanStatusHandler,
+  shelfHandler,
   streamOutputHandler,
 } from '../controllers/novel.controller'
 
@@ -37,10 +40,13 @@ router.get('/library', getLibraryHandler)
 router.post('/library/sources', addLibrarySourceHandler)
 router.delete('/library/sources', removeLibrarySourceHandler)
 router.post('/library/scan', scanLibraryHandler)
+router.get('/library/scan', scanStatusHandler)
+router.post('/library/scan/cancel', cancelScanHandler)
 router.get('/library/excluded', listExcludedHandler)
 router.post('/library/excluded/restore', restoreExcludedHandler)
 
 router.get('/books', listBooksHandler)
+router.get('/books/shelf', shelfHandler)
 router.post('/books', createBookHandler)
 router.post('/books/clear', clearBooksHandler)
 router.get('/books/:id', getBookHandler)

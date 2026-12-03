@@ -24,10 +24,28 @@
       <el-input v-model="keyword" class="search" placeholder="搜索书名、作者或文件夹" clearable />
       <span class="hint">{{ countHint }}</span>
       <span class="spacer" />
-      <el-button text type="danger" :disabled="!books.length" :loading="clearing" @click="clearAllBooks">
+      <el-button text type="danger" :disabled="!totalAll" :loading="clearing" @click="clearAllBooks">
         清空书架
       </el-button>
       <el-button text :loading="booksLoading" @click="loadBooks">刷新</el-button>
+    </div>
+
+    <div v-if="isScanning" class="scan-banner">
+      <div class="scan-banner-main">
+        <span class="scan-banner-text">{{ scanPhaseText }}</span>
+        <el-progress
+          v-if="scanState?.phase === 'analyzing'"
+          class="scan-banner-bar"
+          :percentage="scanPercent"
+          :stroke-width="8"
+          :show-text="false"
+        />
+      </div>
+      <span class="scan-banner-count">
+        新增 {{ scanState?.added || 0 }} · 更新 {{ scanState?.updated || 0 }} · 跳过 {{ scanState?.skipped || 0 }}
+      </span>
+      <el-button text type="primary" @click="openScanDialog">查看</el-button>
+      <el-button text type="danger" :loading="scanState?.cancelling" @click="stopScan">停止</el-button>
     </div>
 
     <nav v-if="!searchActive && folderPath.length" class="crumbs">
@@ -42,22 +60,24 @@
     </nav>
 
     <div v-loading="booksLoading || clearing" class="shelf">
-      <div v-if="!visibleFolders.length && !filteredBooks.length" class="empty">
+      <div v-if="!folders.length && !pageBooks.length" class="empty">
         <p>{{ emptyText }}</p>
-        <el-button v-if="!books.length" type="primary" plain @click="openScanDialog">扫描本地书籍</el-button>
+        <el-button v-if="!totalAll" type="primary" plain @click="openScanDialog">扫描本地书籍</el-button>
         <el-button v-else-if="folderPath.length" text @click="goTo([])">返回全部</el-button>
       </div>
 
       <div
-        v-for="folder in visibleFolders"
-        :key="`folder:${folder.path.join('/')}`"
+        v-for="folder in folders"
+        :key="`folder:${folder.name}`"
         class="book-card folder-card"
-        :class="{ 'archive-card': folder.archive }"
-        @click="enterFolder(folder)"
+        :class="{ 'archive-card': isArchiveFolder(folder.name) }"
+        @click="enterFolder(folder.name)"
       >
         <div class="folder-face">
-          <el-icon :size="46"><Box v-if="folder.archive" /><Folder v-else /></el-icon>
-          <span v-if="folder.archive" class="archive-tag">{{ folder.name.split('.').pop()?.toUpperCase() }}</span>
+          <el-icon :size="46"><Box v-if="isArchiveFolder(folder.name)" /><Folder v-else /></el-icon>
+          <span v-if="isArchiveFolder(folder.name)" class="archive-tag">
+            {{ folder.name.split('.').pop()?.toUpperCase() }}
+          </span>
         </div>
         <div class="book-info">
           <div class="book-name" :title="folder.name">{{ folder.name }}</div>
@@ -65,7 +85,7 @@
         </div>
       </div>
 
-      <div v-for="book in pagedBooks" :key="book.id" class="book-card" @click="openBook(book)">
+      <div v-for="book in pageBooks" :key="book.id" class="book-card" @click="openBook(book)">
         <div class="cover-wrap">
           <NovelCover :seed="book.id" :title="book.title" :author="book.author" />
           <span class="source-tag">{{ book.source === 'scan' ? '本地' : '导入' }}</span>
@@ -90,11 +110,11 @@
       </div>
     </div>
 
-    <div v-if="filteredBooks.length" class="pager">
+    <div v-if="totalBooks" class="pager">
       <el-pagination
         v-model:current-page="currentPage"
         v-model:page-size="pageSize"
-        :total="filteredBooks.length"
+        :total="totalBooks"
         :page-sizes="[48, 96, 192]"
         layout="total, sizes, prev, pager, next"
         background
@@ -107,8 +127,35 @@
         type="info"
         :closable="false"
         show-icon
-        title="扫描服务器本机目录里的 .txt / .epub / .pdf / .mobi 小说和 .zip / .rar 压缩包（含子目录，压缩包内的每个小说文件单独入库）。Docker 部署需先把宿主机目录挂载进容器，再填写容器内路径。"
+        title="扫描服务器本机目录里的 .txt / .epub / .pdf / .mobi 小说和 .zip / .rar 压缩包（含子目录，压缩包内的每个小说文件单独入库）。大库首次扫描在后台进行，可以关闭窗口或刷新页面，进度会继续显示。Docker 部署需先把宿主机目录挂载进容器，再填写容器内路径。"
       />
+
+      <div v-if="isScanning" class="scan-progress">
+        <div class="scan-progress-head">
+          <span>{{ scanPhaseText }}</span>
+          <span v-if="scanState?.phase === 'analyzing'">{{ scanPercent }}%</span>
+        </div>
+        <el-progress
+          v-if="scanState?.phase === 'analyzing'"
+          :percentage="scanPercent"
+          :stroke-width="10"
+          :show-text="false"
+        />
+        <div v-if="scanState?.current" class="scan-current" :title="scanState.current">
+          正在解析：{{ scanState.current }}
+        </div>
+        <div class="scan-counts">
+          新增 {{ scanState?.added || 0 }} · 更新 {{ scanState?.updated || 0 }} · 下架
+          {{ scanState?.removed || 0 }} · 跳过 {{ scanState?.skipped || 0 }}
+        </div>
+        <el-alert
+          v-if="scanState?.truncated"
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="`文件数达到单次扫描上限（${scanState?.fileLimit || 200000}），其余文件未处理`"
+        />
+      </div>
 
       <div class="library-dir">
         <span>默认书库：</span>
@@ -143,7 +190,10 @@
           </el-button>
           <span class="spacer" />
           <el-button @click="scanDialog = false">关闭</el-button>
-          <el-button type="primary" :loading="scanning" @click="runScan()">开始扫描</el-button>
+          <el-button v-if="isScanning" type="danger" plain :loading="scanState?.cancelling" @click="stopScan">
+            停止扫描
+          </el-button>
+          <el-button v-else type="primary" @click="runScan()">开始扫描</el-button>
         </div>
       </template>
     </el-dialog>
@@ -222,7 +272,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Box, Folder } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -230,26 +280,33 @@ import type { UploadFile, UploadInstance } from 'element-plus'
 import NovelCover from '@/components/NovelCover.vue'
 import {
   addLibrarySource,
+  cancelLibraryScan,
   clearBooks,
   createBook,
   createBookFromFile,
   deleteBook,
   getLibrary,
-  listBooks,
+  getLibraryScan,
   listExcludedBooks,
+  listShelfPage,
   removeLibrarySource,
   restoreExcludedBooks,
-  scanLibrary,
+  startLibraryScan,
   type BookFormat,
   type BookSummary,
   type ExcludedBook,
   type LibraryInfo,
   type LibrarySource,
+  type ScanTaskState,
+  type ShelfFolder,
 } from '@/api/novel'
 
 const router = useRouter()
 const uploadRef = ref<UploadInstance>()
-const books = ref<BookSummary[]>([])
+const pageBooks = ref<BookSummary[]>([])
+const folders = ref<ShelfFolder[]>([])
+const totalBooks = ref(0)
+const totalAll = ref(0)
 const booksLoading = ref(false)
 const clearing = ref(false)
 const keyword = ref('')
@@ -257,7 +314,21 @@ const pageSize = ref(96)
 const currentPage = ref(1)
 
 const scanDialog = ref(false)
-const scanning = ref(false)
+const scanState = ref<ScanTaskState | null>(null)
+let scanTimer: ReturnType<typeof setInterval> | undefined
+const isScanning = computed(() => scanState.value?.status === 'running')
+const scanPercent = computed(() => {
+  const state = scanState.value
+  if (!state || state.phase !== 'analyzing' || !state.total) return 0
+  return Math.min(100, Math.floor((state.processed / state.total) * 100))
+})
+const scanPhaseText = computed(() => {
+  const state = scanState.value
+  if (!state || state.status !== 'running') return ''
+  if (state.cancelling) return '正在停止（当前文件完成后结束）…'
+  if (state.phase === 'walking') return `正在遍历目录，已发现 ${state.processed} 个文件`
+  return `正在解析 ${state.processed} / ${state.total} 本`
+})
 const addingSource = ref(false)
 const newSource = ref('')
 const library = ref<LibraryInfo>({ defaultDir: '', sources: [], excludedCount: 0 })
@@ -291,82 +362,25 @@ const pasteTitle = ref('')
 const pasteText = ref('')
 const pasteLoading = ref(false)
 
-interface FolderEntry {
-  name: string
-  path: string[]
-  count: number
-  /** true for a zip/rar card that lists its inner books flat */
-  archive: boolean
-}
-
 const folderPath = ref<string[]>([])
 const searchActive = computed(() => keyword.value.trim().length > 0)
+const isArchiveFolder = (name: string) => /\.(zip|rar)$/i.test(name)
 
-function bookSegments(book: BookSummary): string[] {
-  if (!book.relPath) return []
-  return book.relPath.split(/[\\/]/).filter(Boolean)
+let loadTimer: ReturnType<typeof setTimeout> | undefined
+function scheduleLoad(delay = 200) {
+  clearTimeout(loadTimer)
+  loadTimer = setTimeout(() => void loadBooks(), delay)
 }
-
-function isInFolder(book: BookSummary, folder: string[]): boolean {
-  const segments = bookSegments(book)
-  return folder.every((segment, index) => segments[index] === segment)
-}
-
-const currentFolders = computed<FolderEntry[]>(() => {
-  const counts = new Map<string, number>()
-  for (const book of books.value) {
-    if (book.source !== 'scan' || !book.relPath) continue
-    if (!isInFolder(book, folderPath.value)) continue
-    const segments = bookSegments(book)
-    if (segments.length <= folderPath.value.length + 1) continue
-    const next = segments[folderPath.value.length]
-    counts.set(next, (counts.get(next) || 0) + 1)
-  }
-  return [...counts.entries()]
-    .map(([name, count]) => ({
-      name,
-      count,
-      path: [...folderPath.value, name],
-      archive: /\.(zip|rar)$/i.test(name),
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
-})
-
-const visibleFolders = computed(() => (searchActive.value ? [] : currentFolders.value))
-
-const currentBooks = computed(() => {
-  const folder = folderPath.value
-  return books.value.filter((book) => {
-    if (book.source !== 'scan') return folder.length === 0
-    // 旧数据可能没有 relPath，统一归到书库根目录展示
-    if (!book.relPath) return folder.length === 0
-    const segments = bookSegments(book)
-    return segments.length === folder.length + 1 && isInFolder(book, folder)
-  })
-})
-
-const filteredBooks = computed(() => {
-  const key = keyword.value.trim().toLowerCase()
-  if (!key) return currentBooks.value
-  return books.value.filter(
-    (book) =>
-      book.title.toLowerCase().includes(key) ||
-      (book.author || '').toLowerCase().includes(key) ||
-      (book.relPath || '').toLowerCase().includes(key)
-  )
-})
-
-const pagedBooks = computed(() => {
-  const start = (currentPage.value - 1) * pageSize.value
-  return filteredBooks.value.slice(start, start + pageSize.value)
-})
 
 watch([keyword, folderPath, pageSize], () => {
-  currentPage.value = 1
+  if (currentPage.value !== 1) currentPage.value = 1
+  else scheduleLoad()
 })
 
+watch(currentPage, () => scheduleLoad())
+
 watch(
-  () => filteredBooks.value.length,
+  () => totalBooks.value,
   (total) => {
     const pages = Math.max(1, Math.ceil(total / pageSize.value))
     if (currentPage.value > pages) currentPage.value = pages
@@ -385,12 +399,10 @@ watch(
   }
 )
 
-const currentTotal = computed(
-  () => currentBooks.value.length + currentFolders.value.reduce((sum, folder) => sum + folder.count, 0)
-)
-
 const countHint = computed(() =>
-  searchActive.value ? `找到 ${filteredBooks.value.length} 本` : `共 ${currentTotal.value} 本`
+  searchActive.value
+    ? `找到 ${totalBooks.value} 本`
+    : `共 ${totalBooks.value + folders.value.reduce((sum, folder) => sum + folder.count, 0)} 本`
 )
 
 const emptyText = computed(() => {
@@ -399,8 +411,8 @@ const emptyText = computed(() => {
   return '书架还是空的'
 })
 
-function enterFolder(folder: FolderEntry) {
-  folderPath.value = folder.path
+function enterFolder(name: string) {
+  folderPath.value = [...folderPath.value, name]
 }
 
 function goTo(path: string[]) {
@@ -416,14 +428,27 @@ const formatLabel = (book: { format?: BookFormat; archivePath?: string }) => {
 }
 const displayExcludedPath = (value: string) => value.replace(/\u0001/g, ' › ')
 
+let loadToken = 0
+
 async function loadBooks() {
+  const token = ++loadToken
   booksLoading.value = true
   try {
-    books.value = await listBooks()
+    const page = await listShelfPage({
+      folder: folderPath.value.join('/'),
+      q: keyword.value.trim() || undefined,
+      offset: (currentPage.value - 1) * pageSize.value,
+      limit: pageSize.value,
+    })
+    if (token !== loadToken) return
+    pageBooks.value = page.items
+    folders.value = page.folders
+    totalBooks.value = page.total
+    totalAll.value = page.totalAll
   } catch (err) {
-    ElMessage.error((err as Error).message)
+    if (token === loadToken) ElMessage.error((err as Error).message)
   } finally {
-    booksLoading.value = false
+    if (token === loadToken) booksLoading.value = false
   }
 }
 
@@ -441,24 +466,77 @@ function openBook(book: BookSummary) {
 
 async function openScanDialog() {
   scanDialog.value = true
-  await loadLibrary()
+  await Promise.all([loadLibrary(), syncScanState()])
+}
+
+function stopScanPolling() {
+  if (scanTimer) {
+    clearInterval(scanTimer)
+    scanTimer = undefined
+  }
+}
+
+async function finishScan(state: ScanTaskState) {
+  if (state.status === 'completed') {
+    const parts = [`发现 ${state.added + state.updated + state.unchanged} 本`]
+    if (state.added) parts.push(`新增 ${state.added}`)
+    if (state.updated) parts.push(`更新 ${state.updated}`)
+    if (state.removed) parts.push(`下架 ${state.removed}`)
+    if (state.skipped) parts.push(`跳过 ${state.skipped}`)
+    ElMessage.success(`扫描完成：${parts.join('，')}`)
+    if (state.truncated) ElMessage.warning('文件数达到单次扫描上限，其余文件未处理')
+  } else if (state.status === 'cancelled') {
+    ElMessage.info('扫描已停止，本次进度未保存')
+  } else if (state.status === 'failed') {
+    ElMessage.error(state.error || '扫描失败')
+  }
+  await Promise.all([loadBooks(), loadLibrary()])
+}
+
+async function pollScan() {
+  try {
+    const wasRunning = isScanning.value
+    const state = await getLibraryScan()
+    scanState.value = state
+    if (state.status === 'running') return
+    stopScanPolling()
+    if (wasRunning) await finishScan(state)
+  } catch (err) {
+    stopScanPolling()
+    ElMessage.error((err as Error).message)
+  }
+}
+
+function startScanPolling() {
+  stopScanPolling()
+  scanTimer = setInterval(() => void pollScan(), 1500)
 }
 
 async function runScan(path?: string) {
-  scanning.value = true
   try {
-    const result = await scanLibrary(path)
-    const parts = [`发现 ${result.added + result.updated + result.unchanged} 本`]
-    if (result.added) parts.push(`新增 ${result.added}`)
-    if (result.updated) parts.push(`更新 ${result.updated}`)
-    if (result.removed) parts.push(`下架 ${result.removed}`)
-    if (result.skipped) parts.push(`跳过 ${result.skipped}`)
-    ElMessage.success(`扫描完成：${parts.join('，')}`)
-    await Promise.all([loadBooks(), loadLibrary()])
+    const state = await startLibraryScan(path)
+    scanState.value = state
+    if (state.status === 'running') startScanPolling()
   } catch (err) {
     ElMessage.error((err as Error).message)
-  } finally {
-    scanning.value = false
+  }
+}
+
+async function stopScan() {
+  try {
+    scanState.value = await cancelLibraryScan()
+  } catch (err) {
+    ElMessage.error((err as Error).message)
+  }
+}
+
+async function syncScanState() {
+  try {
+    const state = await getLibraryScan()
+    scanState.value = state
+    if (state.status === 'running') startScanPolling()
+  } catch {
+    // The dialog still works without live progress.
   }
 }
 
@@ -596,8 +674,7 @@ async function removeBook(book: BookSummary) {
   }
   try {
     await deleteBook(book.id)
-    books.value = books.value.filter((item) => item.id !== book.id)
-    await loadLibrary()
+    await Promise.all([loadBooks(), loadLibrary()])
     ElMessage.success('已移除')
   } catch (err) {
     ElMessage.error((err as Error).message)
@@ -605,7 +682,7 @@ async function removeBook(book: BookSummary) {
 }
 
 async function clearAllBooks() {
-  const total = books.value.length
+  const total = totalAll.value
   if (!total) return
   try {
     await ElMessageBox.confirm(
@@ -619,7 +696,10 @@ async function clearAllBooks() {
   clearing.value = true
   try {
     const { removed } = await clearBooks()
-    books.value = []
+    pageBooks.value = []
+    folders.value = []
+    totalBooks.value = 0
+    totalAll.value = 0
     folderPath.value = []
     keyword.value = ''
     currentPage.value = 1
@@ -758,6 +838,12 @@ async function submitPaste() {
 
 onMounted(() => {
   void loadBooks()
+  void syncScanState()
+})
+
+onBeforeUnmount(() => {
+  stopScanPolling()
+  clearTimeout(loadTimer)
 })
 </script>
 
@@ -968,6 +1054,64 @@ onMounted(() => {
     font-size: 12px;
     word-break: break-all;
   }
+}
+.scan-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 8px 12px;
+  border: 1px solid rgba(64, 158, 255, 0.35);
+  border-radius: 8px;
+  background: rgba(64, 158, 255, 0.08);
+  font-size: 13px;
+}
+.scan-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.scan-banner-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scan-banner-bar {
+  flex: 1;
+  min-width: 120px;
+}
+.scan-banner-count {
+  color: var(--ev-text-muted, #6b7280);
+  white-space: nowrap;
+}
+.scan-progress {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(64, 158, 255, 0.3);
+  border-radius: 8px;
+  background: rgba(64, 158, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.scan-progress-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+.scan-current {
+  font-size: 12px;
+  color: var(--ev-text-muted, #6b7280);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scan-counts {
+  font-size: 12px;
+  color: var(--ev-text-muted, #6b7280);
 }
 .source-list {
   max-height: 220px;

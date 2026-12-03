@@ -61,13 +61,28 @@ export interface ExcludedBook {
   exists: boolean
 }
 
-export interface ScanResult {
+export interface ScanProgress {
+  phase: 'walking' | 'analyzing'
+  processed: number
+  total: number
+  current?: string
   added: number
   updated: number
   removed: number
   unchanged: number
   skipped: number
-  sources: LibrarySource[]
+  truncated: boolean
+  fileLimit: number
+}
+
+export type ScanStatus = 'idle' | 'running' | 'completed' | 'failed' | 'cancelled'
+
+export interface ScanTaskState extends ScanProgress {
+  status: ScanStatus
+  startedAt?: string
+  finishedAt?: string
+  cancelling?: boolean
+  error?: string
 }
 
 export interface NovelVoice {
@@ -201,15 +216,33 @@ export const addLibrarySource = (path: string) =>
 export const removeLibrarySource = (path: string) =>
   request<{ info: LibraryInfo; removed: number }>(() => api.delete('/library/sources', { data: { path } }))
 
-export const scanLibrary = (path?: string) =>
-  request<ScanResult>(() => api.post('/library/scan', path ? { path } : {}))
+export const startLibraryScan = (path?: string) =>
+  request<ScanTaskState>(() => api.post('/library/scan', path ? { path } : {}))
+
+export const getLibraryScan = () => request<ScanTaskState>(() => api.get('/library/scan'))
+
+export const cancelLibraryScan = () => request<ScanTaskState>(() => api.post('/library/scan/cancel'))
 
 export const listExcludedBooks = () => request<ExcludedBook[]>(() => api.get('/library/excluded'))
 
 export const restoreExcludedBooks = (paths: string[]) =>
   request<{ restored: number }>(() => api.post('/library/excluded/restore', { paths }))
 
-export const listBooks = () => request<BookSummary[]>(() => api.get('/books'))
+export interface ShelfFolder {
+  name: string
+  count: number
+}
+
+export interface ShelfPage {
+  items: BookSummary[]
+  /** books directly inside the current folder, or all matches while searching */
+  total: number
+  folders: ShelfFolder[]
+  totalAll: number
+}
+
+export const listShelfPage = (params: { folder?: string; q?: string; offset: number; limit: number }) =>
+  request<ShelfPage>(() => api.get('/books/shelf', { params }))
 
 export const createBook = (title: string, text: string) =>
   request<BookSummary>(() => api.post('/books', { title, text }))

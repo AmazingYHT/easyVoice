@@ -18,7 +18,8 @@ FROM node:20-alpine
 
 ARG NPM_REGISTRY=https://registry.npmjs.org
 ENV COREPACK_NPM_REGISTRY=${NPM_REGISTRY} \
-    npm_config_registry=${NPM_REGISTRY}
+    npm_config_registry=${NPM_REGISTRY} \
+    NODE_OPTIONS=--max-old-space-size=512
 
 RUN apk add --no-cache ffmpeg
 
@@ -35,4 +36,5 @@ RUN pnpm install --prod
 
 EXPOSE 3000
 
-CMD ["pnpm", "start"]
+# Run node directly: avoids pnpm's wrapper process and forwards SIGTERM properly.
+CMD ["node", "dist/server.js"]

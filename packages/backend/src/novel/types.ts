@@ -75,6 +75,35 @@ export interface ScanResult {
   sources: LibrarySource[]
 }
 
+export interface ScanProgress {
+  phase: 'walking' | 'analyzing'
+  /** walking: files discovered so far; analyzing: books processed */
+  processed: number
+  /** 0 while walking, then the number of discovered books */
+  total: number
+  current?: string
+  added: number
+  updated: number
+  removed: number
+  unchanged: number
+  skipped: number
+  /** library hit the single-run file cap while walking */
+  truncated: boolean
+  /** the cap that produced `truncated` */
+  fileLimit: number
+}
+
+export type ScanStatus = 'idle' | 'running' | 'completed' | 'failed' | 'cancelled'
+
+export interface ScanTaskState extends ScanProgress {
+  status: ScanStatus
+  startedAt?: string
+  finishedAt?: string
+  /** cancellation requested; the current book finishes first */
+  cancelling?: boolean
+  error?: string
+}
+
 export interface NovelVoice {
   id: string
   name: string

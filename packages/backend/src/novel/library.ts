@@ -8,17 +8,26 @@ import {
   analyseTextFile,
   flattenArchiveRelPath,
   formatOfName,
-  listBooks,
+  listIndexedBooks,
   parseFileName,
   scanBookId,
   updateBooks,
 } from './storage'
-import type { BookFormat, BookSummary, ExcludedBook, LibraryInfo, LibrarySource, ScanResult } from './types'
+import type {
+  BookFormat,
+  BookSummary,
+  ExcludedBook,
+  LibraryInfo,
+  LibrarySource,
+  ScanProgress,
+  ScanResult,
+} from './types'
 
 const LIBRARY_STATE = path.join(NOVEL_DIR, 'library.json')
 const MAX_FILE_SIZE = 50 * 1024 * 1024
-const MAX_FILES = 5000
-const MAX_DEPTH = 8
+// Large libraries need a generous cap; hitting it is reported as `truncated`.
+export const MAX_SCAN_FILES = 200000
+const MAX_DEPTH = 16
 const SKIP_DIRS = new Set(['node_modules', '.git', '.svn', '__pycache__', 'audio', '.cache'])
 
 interface LibraryState {
@@ -132,7 +141,7 @@ async function toInfo(state: LibraryState, books: BookSummary[]): Promise<Librar
 }
 
 export async function getLibraryInfo(): Promise<LibraryInfo> {
-  return toInfo(await readState(), await listBooks())
+  return toInfo(await readState(), await listIndexedBooks())
 }
 
 function normalizeInput(raw: unknown): string {
@@ -246,8 +255,21 @@ export async function restoreExcluded(rawPaths: unknown): Promise<number> {
 // Scanning
 // ---------------------------------------------------------------------------------------
 
-async function walkBookFiles(root: string, out: string[], depth = 0): Promise<void> {
-  if (depth > MAX_DEPTH || out.length >= MAX_FILES) return
+export class ScanCancelled extends Error {
+  constructor() {
+    super('扫描已取消')
+    this.name = 'ScanCancelled'
+  }
+}
+
+interface WalkHooks {
+  isCancelled?: () => boolean
+  onFound?: (count: number) => void
+}
+
+async function walkBookFiles(root: string, out: string[], hooks: WalkHooks = {}, depth = 0): Promise<void> {
+  if (depth > MAX_DEPTH || out.length >= MAX_SCAN_FILES) return
+  if (hooks.isCancelled?.()) throw new ScanCancelled()
   let entries
   try {
     entries = await fs.readdir(root, { withFileTypes: true })
@@ -256,16 +278,18 @@ async function walkBookFiles(root: string, out: string[], depth = 0): Promise<vo
   }
   entries.sort((a, b) => a.name.localeCompare(b.name))
   for (const entry of entries) {
-    if (out.length >= MAX_FILES) return
+    if (out.length >= MAX_SCAN_FILES) return
+    if (hooks.isCancelled?.()) throw new ScanCancelled()
     if (entry.isSymbolicLink()) continue
     const abs = path.join(root, entry.name)
     if (entry.isDirectory()) {
       if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) continue
       // Never ingest the app's own data dirs (the default library is the exception).
       if (isInside(abs, NOVEL_DIR) && !isInside(abs, NOVEL_LIBRARY_DIR)) continue
-      await walkBookFiles(abs, out, depth + 1)
+      await walkBookFiles(abs, out, hooks, depth + 1)
     } else if (entry.isFile() && /\.(txt|epub|pdf|mobi|zip|rar)$/i.test(entry.name)) {
       out.push(abs)
+      hooks.onFound?.(out.length)
     }
   }
 }
@@ -283,7 +307,32 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
   return results
 }
 
-export async function scanLibrary(onlyPath?: string): Promise<ScanResult> {
+export interface ScanOptions {
+  onlyPath?: string
+  isCancelled?: () => boolean
+  onProgress?: (progress: ScanProgress) => void
+}
+
+export async function scanLibrary(options: ScanOptions | string = {}): Promise<ScanResult> {
+  const opts: ScanOptions = typeof options === 'string' ? { onlyPath: options } : options
+  const { onlyPath, isCancelled, onProgress } = opts
+  const progress: ScanProgress = {
+    phase: 'walking',
+    processed: 0,
+    total: 0,
+    added: 0,
+    updated: 0,
+    removed: 0,
+    unchanged: 0,
+    skipped: 0,
+    truncated: false,
+    fileLimit: MAX_SCAN_FILES,
+  }
+  const check = () => {
+    if (isCancelled?.()) throw new ScanCancelled()
+  }
+  const report = () => onProgress?.({ ...progress })
+
   const state = await readState()
   let targets = state.sources
   if (onlyPath) {
@@ -292,23 +341,33 @@ export async function scanLibrary(onlyPath?: string): Promise<ScanResult> {
     targets = [dir]
   }
 
+  report()
   const found: { filePath: string; source: string }[] = []
   for (const source of targets) {
     const files: string[] = []
-    await walkBookFiles(source, files)
+    await walkBookFiles(source, files, {
+      isCancelled,
+      onFound: (count) => {
+        progress.processed = found.length + count
+        if (progress.processed % 200 === 0) report()
+      },
+    })
     for (const filePath of files) found.push({ filePath, source })
+    report()
   }
+  progress.truncated = found.length >= MAX_SCAN_FILES
+  progress.phase = 'analyzing'
+  progress.processed = 0
+  progress.total = found.length
+  report()
+  check()
 
   const existing = new Map(
-    (await listBooks())
+    (await listIndexedBooks())
       .filter((book) => book.source === 'scan' && book.filePath)
       .map((book) => [book.id, book] as const)
   )
 
-  let added = 0
-  let updated = 0
-  let unchanged = 0
-  let skipped = 0
   const seen = new Set<string>()
   const touched: BookSummary[] = []
 
@@ -344,7 +403,7 @@ export async function scanLibrary(onlyPath?: string): Promise<ScanResult> {
       // EPUB/PDF/MOBI titles come from metadata inside the file; a filename must not
       // override them.
       if (unit.format !== 'txt' || unit.archiveEntry) {
-        unchanged += 1
+        progress.unchanged += 1
         return
       }
       // Plain txt: file did not change, but re-scanning should still pick up title/author fixes.
@@ -352,9 +411,9 @@ export async function scanLibrary(onlyPath?: string): Promise<ScanResult> {
       const author = parsed.author || prev.author
       if (prev.title !== parsed.title || prev.author !== author) {
         touched.push({ ...prev, title: parsed.title, author })
-        updated += 1
+        progress.updated += 1
       } else {
-        unchanged += 1
+        progress.unchanged += 1
       }
       return
     }
@@ -384,67 +443,77 @@ export async function scanLibrary(onlyPath?: string): Promise<ScanResult> {
         addedAt: prev?.addedAt || new Date().toISOString(),
         updatedAt: unit.mtime,
       })
-      if (prev) updated += 1
-      else added += 1
+      if (prev) progress.updated += 1
+      else progress.added += 1
     } catch {
-      skipped += 1
+      progress.skipped += 1
     }
   }
 
-  await mapLimit(found, 4, async ({ filePath, source }) => {
-    let stat
+  // Concurrency 2: PDF/zip parsing reads whole files into memory, so 4 parallel
+  // scans could spike RSS by roughly half a gigabyte on large libraries.
+  await mapLimit(found, 2, async ({ filePath, source }) => {
+    check()
+    progress.current = filePath
     try {
-      stat = await fs.stat(filePath)
-    } catch {
-      return
-    }
-    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_FILE_SIZE) {
-      skipped += 1
-      return
-    }
-    const mtime = new Date(stat.mtimeMs).toISOString()
-    const archiveKind = archiveKindOf(filePath)
+      let stat
+      try {
+        stat = await fs.stat(filePath)
+      } catch {
+        return
+      }
+      if (!stat.isFile() || stat.size === 0 || stat.size > MAX_FILE_SIZE) {
+        progress.skipped += 1
+        return
+      }
+      const mtime = new Date(stat.mtimeMs).toISOString()
+      const archiveKind = archiveKindOf(filePath)
 
-    if (!archiveKind) {
-      await scanNovel({
-        id: scanBookId(filePath),
-        filePath,
-        format: formatOfName(filePath),
-        size: stat.size,
-        mtime,
-        relPath: path.relative(source, filePath) || path.basename(filePath),
-      })
-      return
-    }
-
-    let buffer: Buffer
-    let novels
-    try {
-      buffer = await fs.readFile(filePath)
-      novels = await listArchiveNovels(buffer, archiveKind)
-    } catch {
-      skipped += 1
-      return
-    }
-    if (!novels.length) {
-      skipped += 1
-      return
-    }
-    const archiveRel = path.relative(source, filePath) || path.basename(filePath)
-    for (const novel of novels) {
-      await scanNovel(
-        {
-          id: scanBookId(`${filePath}${EXCLUSION_SEP}${novel.entry}`),
+      if (!archiveKind) {
+        await scanNovel({
+          id: scanBookId(filePath),
           filePath,
-          archiveEntry: novel.entry,
-          format: novel.format,
-          size: novel.size,
+          format: formatOfName(filePath),
+          size: stat.size,
           mtime,
-          relPath: flattenArchiveRelPath(`${archiveRel}/${novel.entry}`, filePath),
-        },
-        buffer,
-        archiveKind
-      )
+          relPath: path.relative(source, filePath) || path.basename(filePath),
+        })
+        return
+      }
+
+      let buffer: Buffer
+      let novels
+      try {
+        buffer = await fs.readFile(filePath)
+        novels = await listArchiveNovels(buffer, archiveKind)
+      } catch {
+        progress.skipped += 1
+        return
+      }
+      if (!novels.length) {
+        progress.skipped += 1
+        return
+      }
+      const archiveRel = path.relative(source, filePath) || path.basename(filePath)
+      for (const novel of novels) {
+        check()
+        await scanNovel(
+          {
+            id: scanBookId(`${filePath}${EXCLUSION_SEP}${novel.entry}`),
+            filePath,
+            archiveEntry: novel.entry,
+            format: novel.format,
+            size: novel.size,
+            mtime,
+            relPath: flattenArchiveRelPath(`${archiveRel}/${novel.entry}`, filePath),
+          },
+          buffer,
+          archiveKind
+        )
+      }
+    } finally {
+      progress.processed += 1
+      report()
     }
   })
 
@@ -453,6 +522,7 @@ export async function scanLibrary(onlyPath?: string): Promise<ScanResult> {
   // until the archive file itself disappears.
   const stale: string[] = []
   for (const book of existing.values()) {
+    check()
     if (!book.filePath) continue
     if (!targets.some((target) => isInside(book.filePath as string, target))) continue
     if (seen.has(book.id)) continue
@@ -460,6 +530,8 @@ export async function scanLibrary(onlyPath?: string): Promise<ScanResult> {
     stale.push(book.id)
   }
 
+  check()
+  progress.removed = stale.length
   const touchedIds = new Set(touched.map((book) => book.id))
   const staleIds = new Set(stale)
   const books = await updateBooks((items) => [
@@ -468,11 +540,11 @@ export async function scanLibrary(onlyPath?: string): Promise<ScanResult> {
   ])
 
   return {
-    added,
-    updated,
+    added: progress.added,
+    updated: progress.updated,
     removed: stale.length,
-    unchanged,
-    skipped,
+    unchanged: progress.unchanged,
+    skipped: progress.skipped,
     sources: (await toInfo(state, books)).sources,
   }
 }

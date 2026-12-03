@@ -271,11 +271,21 @@ function normalizeBook(raw: Partial<BookSummary> & { id?: string; createdAt?: st
   }
 }
 
+/** Parsed index kept across requests; large libraries would re-parse tens of MB otherwise. */
+let indexCache: { mtimeMs: number; size: number; books: BookSummary[] } | null = null
+
 async function readIndex(): Promise<BookSummary[]> {
   try {
+    const stat = await fs.stat(BOOKS_INDEX)
+    if (indexCache && indexCache.mtimeMs === stat.mtimeMs && indexCache.size === stat.size) {
+      return indexCache.books
+    }
     const parsed = JSON.parse(await fs.readFile(BOOKS_INDEX, 'utf8'))
-    if (!Array.isArray(parsed)) return []
-    return parsed.map(normalizeBook).filter((book): book is BookSummary => !!book)
+    const books = Array.isArray(parsed)
+      ? parsed.map(normalizeBook).filter((book): book is BookSummary => !!book)
+      : []
+    indexCache = { mtimeMs: stat.mtimeMs, size: stat.size, books }
+    return books
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw err
@@ -284,6 +294,13 @@ async function readIndex(): Promise<BookSummary[]> {
 
 async function writeIndex(items: BookSummary[]): Promise<void> {
   await fs.writeFile(BOOKS_INDEX, JSON.stringify(items, null, 2), 'utf8')
+  const stat = await fs.stat(BOOKS_INDEX)
+  indexCache = { mtimeMs: stat.mtimeMs, size: stat.size, books: items }
+}
+
+/** Index snapshot without the per-book fs check; for shelf pages and library stats. */
+export async function listIndexedBooks(): Promise<BookSummary[]> {
+  return readIndex()
 }
 
 export async function updateBooks(updater: (books: BookSummary[]) => BookSummary[]): Promise<BookSummary[]> {
@@ -317,7 +334,8 @@ interface CachedContent {
 }
 
 const contentCache = new Map<string, CachedContent>()
-const CONTENT_CACHE_LIMIT = 4
+// Two books keep conversions warm while halving resident text memory.
+const CONTENT_CACHE_LIMIT = 2
 
 async function readBookSourceText(book: BookSummary): Promise<string> {
   if (book.archivePath && book.archiveEntry) {

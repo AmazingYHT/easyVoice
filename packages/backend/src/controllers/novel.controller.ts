@@ -23,8 +23,9 @@ import {
   listExcluded,
   removeLibrarySource,
   restoreExcluded,
-  scanLibrary,
 } from '../novel/library'
+import { scanManager } from '../novel/scanManager'
+import { queryShelf } from '../novel/shelf'
 import { novelJobManager } from '../novel/jobManager'
 import { addOutputDir, getOutputInfo, removeOutputDir } from '../novel/outputDirs'
 import type { BookSummary, NovelJob, NovelOutput } from '../novel/types'
@@ -87,6 +88,25 @@ export async function listBooksHandler(_req: Request, res: Response): Promise<vo
   }
 }
 
+/** Paginated shelf: folder cards + one page of books, filtered by folder or keyword. */
+export async function shelfHandler(req: Request, res: Response): Promise<void> {
+  try {
+    const offset = Number(req.query.offset)
+    const limit = Number(req.query.limit)
+    ok(
+      res,
+      await queryShelf({
+        folder: typeof req.query.folder === 'string' ? req.query.folder : undefined,
+        q: typeof req.query.q === 'string' ? req.query.q : undefined,
+        offset: Number.isFinite(offset) ? offset : 0,
+        limit: Number.isFinite(limit) ? limit : undefined,
+      })
+    )
+  } catch (err) {
+    fail(res, err, statusOf(err))
+  }
+}
+
 export async function getLibraryHandler(_req: Request, res: Response): Promise<void> {
   try {
     ok(res, await getLibraryInfo())
@@ -113,12 +133,20 @@ export async function removeLibrarySourceHandler(req: Request, res: Response): P
   }
 }
 
-export async function scanLibraryHandler(req: Request, res: Response): Promise<void> {
+export function scanLibraryHandler(req: Request, res: Response): void {
   try {
-    ok(res, await scanLibrary(typeof req.body?.path === 'string' ? req.body.path : undefined))
+    ok(res, scanManager.start(typeof req.body?.path === 'string' ? req.body.path : undefined))
   } catch (err) {
     fail(res, err, statusOf(err))
   }
+}
+
+export function scanStatusHandler(_req: Request, res: Response): void {
+  ok(res, scanManager.getState())
+}
+
+export function cancelScanHandler(_req: Request, res: Response): void {
+  ok(res, scanManager.cancel())
 }
 
 export async function listExcludedHandler(_req: Request, res: Response): Promise<void> {
