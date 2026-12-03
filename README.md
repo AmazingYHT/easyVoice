@@ -92,8 +92,15 @@ docker compose -f docker-compose.build.yml up -d --build
 
 修改源码后重新执行上述命令即可（`--build` 会重新构建）。说明：
 
-- 构建使用仓库根目录的 [Dockerfile](./Dockerfile)，产物镜像为 `easyvoice:local`；端口、挂载、环境变量与方式一完全一致。
+- 构建使用仓库根目录的 [Dockerfile](./Dockerfile)，产物镜像为 `easyvoice:latest`（与远端的 `cosincox/easyvoice:latest` 是两个不同镜像）；端口、挂载、环境变量与方式一完全一致。
 - 构建上下文由 [.dockerignore](./.dockerignore) 控制，已排除 `node_modules`、`dist`、`audio`、`data`、`novel-data`、`novel-output` 等目录，避免把本机数据或依赖打进镜像。
+- 默认从 npmmirror（`https://registry.npmmirror.com`）下载 npm 依赖，适配国内网络。需要官方源、私有源或内网 mirror 时用环境变量覆盖：
+
+  ```bash
+  NPM_REGISTRY=https://registry.npmjs.org docker compose -f docker-compose.build.yml up -d --build
+  ```
+
+  直接用 `docker build` 时传 `--build-arg NPM_REGISTRY=...`；服务器需要走代理时，请为 Docker daemon 配置代理，或传 `--build-arg HTTPS_PROXY=...`。
 - 两个 compose 文件使用同一个容器名 `easyvoice`，切换方式时容器会被自动重建，**请勿同时启动**；数据卷不变，切换不会丢失渠道配置。
 - 只装了独立 `docker-compose` 命令的机器，把上面的 `docker compose` 换成 `docker-compose` 即可。
 
@@ -348,6 +355,9 @@ pnpm dev
 
 - **Q: 小说转有声的音频文件在哪里？**
 - A: 默认在 `NOVEL_OUTPUT_DIR`（`<项目>/novel-output/<书名>/<生成时间>_<任务尾号>/`），Docker 下对应挂载的 `/app/novel-output`。生成记录保存在 `novel-data`，清理记录不会删除已生成的音频文件。
+
+- **Q: 本地构建镜像时卡在 `Corepack is about to download ... pnpm`，报 `ETIMEDOUT` / `fetch failed`？**
+- A: 容器内访问 `registry.npmjs.org` 失败。使用 [docker-compose.build.yml](./docker-compose.build.yml) 构建时默认已切换到 npmmirror；如果直接用 `docker build` 或需要其他源，加 `--build-arg NPM_REGISTRY=<你的 npm 源>`。完全无法出网时，请配置内网 npm 镜像或为 Docker 构建配置代理。
 
 ## Tips
 

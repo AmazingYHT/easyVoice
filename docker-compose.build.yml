@@ -6,7 +6,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: easyvoice:local
+      args:
+        # 国内网络默认走 npmmirror；可改成官方源、私有源或内网 mirror
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
+    image: easyvoice:latest
     restart: unless-stopped
     container_name: easyvoice
     ports:

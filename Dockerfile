@@ -1,5 +1,10 @@
 FROM node:20-alpine AS builder
 
+# npm 源，可在构建时用 --build-arg NPM_REGISTRY=... 覆盖（国内网络建议用镜像源）
+ARG NPM_REGISTRY=https://registry.npmjs.org
+ENV COREPACK_NPM_REGISTRY=${NPM_REGISTRY} \
+    npm_config_registry=${NPM_REGISTRY}
+
 WORKDIR /app
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -10,6 +15,10 @@ RUN corepack enable && \
     pnpm build
 
 FROM node:20-alpine
+
+ARG NPM_REGISTRY=https://registry.npmjs.org
+ENV COREPACK_NPM_REGISTRY=${NPM_REGISTRY} \
+    npm_config_registry=${NPM_REGISTRY}
 
 RUN apk add --no-cache ffmpeg
 
