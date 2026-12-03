@@ -17,3 +17,4 @@ run.test.sh
 run.prod.sh
 **test**.sh
 scripts/docker-compose.yml
+.idea/**

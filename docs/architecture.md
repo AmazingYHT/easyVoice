@@ -43,9 +43,11 @@
 
 ```bash
 easyVoice
+├── .dockerignore
 ├── Dockerfile
 ├── README.md
 ├── docker-compose.yml
+├── docker-compose.build.yml
 ├── docs
 │   ├── api.md
 │   └── architecture.md

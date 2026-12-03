@@ -60,6 +60,8 @@
 
 ### 1. 通过 docker 运行
 
+#### 方式一：使用远端镜像（推荐）
+
 ```bash
 # 极简运行，你可以通过 -e 指定环境变量
 # data 目录用于保存渠道配置（含加密后的 API Key），务必挂载，否则容器重建后配置丢失
@@ -75,8 +77,25 @@ docker run -d -p 3000:3000 \
 or 将仓库克隆到本地，使用 Docker Compose 一键运行（已包含 `data`、`novel-data`、`novel-output` 挂载，`CHANNELS_SECRET` 从 `.env` 读取）：
 
 ```bash
-docker-compose up -d
+docker compose up -d
 ```
+
+该方式使用 [docker-compose.yml](./docker-compose.yml)，会拉取 `cosincox/easyvoice:latest`（配置了 `pull_policy: always`，每次启动都会检查远端最新镜像）。
+
+#### 方式二：在 Linux 机器上本地构建镜像
+
+需要 Docker（含 BuildKit）+ Compose v2；镜像内已安装 ffmpeg，宿主机无需额外准备：
+
+```bash
+docker compose -f docker-compose.build.yml up -d --build
+```
+
+修改源码后重新执行上述命令即可（`--build` 会重新构建）。说明：
+
+- 构建使用仓库根目录的 [Dockerfile](./Dockerfile)，产物镜像为 `easyvoice:local`；端口、挂载、环境变量与方式一完全一致。
+- 构建上下文由 [.dockerignore](./.dockerignore) 控制，已排除 `node_modules`、`dist`、`audio`、`data`、`novel-data`、`novel-output` 等目录，避免把本机数据或依赖打进镜像。
+- 两个 compose 文件使用同一个容器名 `easyvoice`，切换方式时容器会被自动重建，**请勿同时启动**；数据卷不变，切换不会丢失渠道配置。
+- 只装了独立 `docker-compose` 命令的机器，把上面的 `docker compose` 换成 `docker-compose` 即可。
 
 ### 2. 本地运行项目（需要 Node.js 20 及以上，参考：[安装 Node.js](https://zhuanlan.zhihu.com/p/442215189)）
 

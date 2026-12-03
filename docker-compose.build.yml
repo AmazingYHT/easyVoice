@@ -1,0 +1,27 @@
+# 本地构建镜像（在 Linux 机器上执行）
+#   docker compose -f docker-compose.build.yml up -d --build
+# 与 docker-compose.yml（拉取远端镜像）二选一使用，容器名相同，切换时会自动重建。
+services:
+  easyvoice:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: easyvoice:local
+    restart: unless-stopped
+    container_name: easyvoice
+    ports:
+      - "9549:3000"
+    environment:
+      - DEBUG=true
+      - OPENAI_BASE_URL=https://openrouter.ai/api/v1/
+      # 渠道 API Key 的服务端加密密钥；不填会回退到容器内自动生成的 data/channels.key
+      - CHANNELS_SECRET=${CHANNELS_SECRET:-}
+    volumes:
+      - ./audio:/app/audio
+      - ./novel-data:/app/novel-data
+      # 渠道配置（channels.json 及其回退密钥），不挂载则容器重建后渠道配置丢失
+      - ./data:/app/data
+      # 小说有声输出：默认写到容器内 /app/novel-output，挂出来才能在宿主机直接取文件
+      - ./novel-output:/app/novel-output
+      # 小说库：把宿主机的小说文件夹挂进容器，然后在页面「扫描本地书籍」里填写 /books
+      # - ./books:/books

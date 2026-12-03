@@ -1,0 +1,29 @@
+.git
+.gitignore
+.idea
+.env
+.env.*
+!/.env.example
+
+**/node_modules
+**/dist
+**/logs
+**/audio
+**/novel-data
+**/novel-output
+**/uploads
+**/.env
+
+# 构建产物与运行时数据（镜像内会重新生成）
+packages/backend/public
+packages/backend/data
+
+# 与镜像无关的内容，减小构建上下文
+docs
+images
+scripts
+tts-api
+test.html
+genVoiceList.js
+*.log
+*.tmp

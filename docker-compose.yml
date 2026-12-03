@@ -1,6 +1,10 @@
+# 使用远端镜像（默认）
+#   docker compose up -d
+# 本地构建请改用：docker compose -f docker-compose.build.yml up -d --build
 services:
   easyvoice:
     image: cosincox/easyvoice:latest
+    pull_policy: always
     restart: unless-stopped
     container_name: easyvoice
     ports:
