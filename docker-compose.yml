@@ -14,6 +14,10 @@ services:
       - OPENAI_BASE_URL=https://openrouter.ai/api/v1/
       # 渠道 API Key 的服务端加密密钥；不填会回退到容器内自动生成的 data/channels.key
       - CHANNELS_SECRET=${CHANNELS_SECRET:-}
+      # 小说书库 / 有声输出目录：留空使用容器内默认（/app/novel-data/library、/app/novel-output）
+      # 可在 .env 中设置这两个变量，这里负责转发进容器
+      - NOVEL_LIBRARY_DIR=${NOVEL_LIBRARY_DIR:-}
+      - NOVEL_OUTPUT_DIR=${NOVEL_OUTPUT_DIR:-}
     volumes:
       - ./audio:/app/audio
       - ./novel-data:/app/novel-data
@@ -21,5 +25,10 @@ services:
       - ./data:/app/data
       # 小说有声输出：默认写到容器内 /app/novel-output，挂出来才能在宿主机直接取文件
       - ./novel-output:/app/novel-output
-      # 小说库：把宿主机的小说文件夹挂进容器，然后在页面「扫描本地书籍」里填写 /books
-      # - ./books:/books
+      # 小说库（可挂载多个目录）：
+      # 方式 A（推荐）：挂进默认书库的子目录，扫描默认书库即可（会递归扫描子目录）
+      #   - D:/Books:/app/novel-data/library/books
+      #   - /mnt/nas/novels:/app/novel-data/library/nas
+      # 方式 B：挂到任意容器路径，然后在页面「扫描本地书籍」里逐个添加（如 /books、/books2）
+      #   - ./books:/books
+      #   - ./books2:/books2

@@ -9,6 +9,7 @@ const api = axios.create({ baseURL, timeout: 120000 })
 export type NovelChannelKey = string
 export type NovelJobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
 export type BookSource = 'upload' | 'scan'
+export type BookFormat = 'txt' | 'epub' | 'pdf' | 'mobi' | 'zip' | 'rar'
 
 export interface ChapterMeta {
   index: number
@@ -25,6 +26,10 @@ export interface BookSummary {
   source: BookSource
   filePath?: string
   relPath?: string
+  /** set when the book lives inside a .zip/.rar */
+  archivePath?: string
+  archiveEntry?: string
+  format: BookFormat
   fileSize: number
   charCount: number
   chapterCount: number
@@ -47,6 +52,13 @@ export interface LibraryInfo {
   defaultDir: string
   sources: LibrarySource[]
   excludedCount: number
+}
+
+export interface ExcludedBook {
+  path: string
+  title: string
+  author?: string
+  exists: boolean
 }
 
 export interface ScanResult {
@@ -163,7 +175,23 @@ async function request<T>(fn: () => Promise<{ data: ResponseWrapper<T> }>): Prom
 
 export const getChannels = () => request<NovelChannel[]>(() => api.get('/channels'))
 
-export const getNovelConfig = () => request<{ outputDir: string }>(() => api.get('/config'))
+export interface NovelOutputDir {
+  path: string
+  exists: boolean
+}
+
+export interface NovelConfig {
+  outputDir: string
+  outputDirs: NovelOutputDir[]
+}
+
+export const getNovelConfig = () => request<NovelConfig>(() => api.get('/config'))
+
+export const addNovelOutputDir = (path: string) =>
+  request<NovelConfig>(() => api.post('/output-dirs', { path }))
+
+export const removeNovelOutputDir = (path: string) =>
+  request<NovelConfig>(() => api.delete('/output-dirs', { data: { path } }))
 
 export const getLibrary = () => request<LibraryInfo>(() => api.get('/library'))
 
@@ -176,13 +204,18 @@ export const removeLibrarySource = (path: string) =>
 export const scanLibrary = (path?: string) =>
   request<ScanResult>(() => api.post('/library/scan', path ? { path } : {}))
 
-export const clearExcludedBooks = () =>
-  request<{ cleared: number }>(() => api.post('/library/excluded/clear'))
+export const listExcludedBooks = () => request<ExcludedBook[]>(() => api.get('/library/excluded'))
+
+export const restoreExcludedBooks = (paths: string[]) =>
+  request<{ restored: number }>(() => api.post('/library/excluded/restore', { paths }))
 
 export const listBooks = () => request<BookSummary[]>(() => api.get('/books'))
 
 export const createBook = (title: string, text: string) =>
   request<BookSummary>(() => api.post('/books', { title, text }))
+
+export const createBookFromFile = (name: string, data: string) =>
+  request<BookSummary & { imported?: number }>(() => api.post('/books', { name, data }))
 
 export const getBook = (id: string) => request<BookDetail>(() => api.get(`/books/${id}`))
 
@@ -190,6 +223,8 @@ export const getChapter = (bookId: string, index: number) =>
   request<ChapterContent>(() => api.get(`/books/${bookId}/chapters/${index}`))
 
 export const deleteBook = (id: string) => request<{ id: string }>(() => api.delete(`/books/${id}`))
+
+export const clearBooks = () => request<{ removed: number }>(() => api.post('/books/clear'))
 
 export const createJob = (bookId: string, payload: ConvertPayload) =>
   request<NovelJob>(() => api.post(`/books/${bookId}/jobs`, payload))

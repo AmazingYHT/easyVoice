@@ -1,19 +1,33 @@
 import { Request, Response } from 'express'
 import path from 'path'
 import fs from 'fs/promises'
-import { AUDIO_DIR, NOVEL_OUTPUT_DIR } from '../config'
+import { AUDIO_DIR } from '../config'
 import { getChannel, isNovelChannel, listNovelChannels } from '../novel/channels'
-import { createBook, deleteBook, listBooks, readBook, readChapter } from '../novel/storage'
+import { archiveKindOf, listArchiveNovels, looksLikeArchive, readArchiveNovel } from '../novel/archive'
+import {
+  clearBooks,
+  createBook,
+  deleteBook,
+  extractBookText,
+  formatOfName,
+  listBooks,
+  parseFileName,
+  readBook,
+  readChapter,
+} from '../novel/storage'
 import {
   addLibrarySource,
-  clearExcluded,
   excludeScanPath,
+  excludeScanPaths,
   getLibraryInfo,
+  listExcluded,
   removeLibrarySource,
+  restoreExcluded,
   scanLibrary,
 } from '../novel/library'
 import { novelJobManager } from '../novel/jobManager'
-import type { NovelJob, NovelOutput } from '../novel/types'
+import { addOutputDir, getOutputInfo, removeOutputDir } from '../novel/outputDirs'
+import type { BookSummary, NovelJob, NovelOutput } from '../novel/types'
 
 function ok(res: Response, data: unknown): void {
   res.json({ success: true, code: 200, data })
@@ -41,8 +55,28 @@ export function listChannels(_req: Request, res: Response): void {
   ok(res, channels)
 }
 
-export function getNovelConfigHandler(_req: Request, res: Response): void {
-  ok(res, { outputDir: NOVEL_OUTPUT_DIR })
+export async function getNovelConfigHandler(_req: Request, res: Response): Promise<void> {
+  try {
+    ok(res, await getOutputInfo())
+  } catch (err) {
+    fail(res, err)
+  }
+}
+
+export async function addOutputDirHandler(req: Request, res: Response): Promise<void> {
+  try {
+    ok(res, await addOutputDir(req.body?.path))
+  } catch (err) {
+    fail(res, err)
+  }
+}
+
+export async function removeOutputDirHandler(req: Request, res: Response): Promise<void> {
+  try {
+    ok(res, await removeOutputDir(req.body?.path))
+  } catch (err) {
+    fail(res, err)
+  }
 }
 
 export async function listBooksHandler(_req: Request, res: Response): Promise<void> {
@@ -87,19 +121,89 @@ export async function scanLibraryHandler(req: Request, res: Response): Promise<v
   }
 }
 
-export async function clearExcludedHandler(_req: Request, res: Response): Promise<void> {
+export async function listExcludedHandler(_req: Request, res: Response): Promise<void> {
   try {
-    ok(res, { cleared: await clearExcluded() })
+    ok(res, await listExcluded())
   } catch (err) {
     fail(res, err, statusOf(err))
   }
 }
 
+export async function restoreExcludedHandler(req: Request, res: Response): Promise<void> {
+  try {
+    ok(res, { restored: await restoreExcluded(req.body?.paths) })
+  } catch (err) {
+    fail(res, err, statusOf(err))
+  }
+}
+
+const MAX_IMPORT_CHARS = 8_000_000
+const MAX_ARCHIVE_BOOKS = 200
+
+async function importArchiveBooks(
+  res: Response,
+  buffer: Buffer,
+  fileName: string
+): Promise<void> {
+  const kind = archiveKindOf(fileName)
+  if (!kind) return fail(res, '不支持的压缩格式')
+  if (!looksLikeArchive(buffer, kind)) {
+    return fail(res, kind === 'zip' ? '不是有效的 ZIP 文件' : '不是有效的 RAR 文件')
+  }
+  const novels = await listArchiveNovels(buffer, kind)
+  if (!novels.length) return fail(res, '压缩包中没有 txt / epub / pdf / mobi 小说')
+
+  const created: Omit<BookSummary, 'chapters'>[] = []
+  for (const novel of novels.slice(0, MAX_ARCHIVE_BOOKS)) {
+    try {
+      const entry = await readArchiveNovel(buffer, kind, novel.entry)
+      const extracted = await extractBookText(entry, novel.entry)
+      if (!extracted.text.trim() || extracted.text.length > MAX_IMPORT_CHARS) continue
+      const title =
+        extracted.title?.trim() || parseFileName(path.basename(novel.entry)).title
+      const book = await createBook(title, extracted.text, [], {
+        author: extracted.author,
+        format: novel.format,
+      })
+      const { chapters: _chapters, ...summary } = book
+      created.push(summary)
+    } catch {
+      // A single unreadable entry must not abort the whole archive.
+    }
+  }
+  if (!created.length) return fail(res, '压缩包中没有可导入的文本')
+  ok(res, { ...created[0], imported: created.length })
+}
+
 export async function createBookHandler(req: Request, res: Response): Promise<void> {
   try {
-    const { title, text, customChars } = req.body ?? {}
+    const { title, text, customChars, data, name } = req.body ?? {}
+    if (typeof data === 'string' && data) {
+      // Browser uploads binary books (.epub/.pdf/.mobi/.zip/.rar) as base64 inside the JSON body.
+      if (data.length > 60_000_000) return fail(res, '文件过大，请先拆分后再导入')
+      const buffer = Buffer.from(data, 'base64')
+      const uploadName = String(name ?? '')
+      if (archiveKindOf(uploadName)) {
+        await importArchiveBooks(res, buffer, uploadName)
+        return
+      }
+      const format = formatOfName(uploadName)
+      if (format === 'txt') return fail(res, '不支持的文件格式')
+      const extracted = await extractBookText(buffer, uploadName)
+      if (extracted.text.length > MAX_IMPORT_CHARS) return fail(res, '文本过大，请先拆分后再导入')
+      const fallbackTitle =
+        typeof title === 'string' && title.trim()
+          ? title
+          : parseFileName(uploadName).title
+      const book = await createBook(extracted.title || fallbackTitle, extracted.text, [], {
+        author: extracted.author,
+        format,
+      })
+      const { chapters: _chapters, ...summary } = book
+      return ok(res, summary)
+    }
     if (typeof text !== 'string' || !text.trim()) return fail(res, '请提供文本内容')
-    if (text.length > 8_000_000) return fail(res, '文本过大，请先拆分后再导入')
+    if (text.length > MAX_IMPORT_CHARS) return fail(res, '文本过大，请先拆分后再导入')
     const chars = Array.isArray(customChars) ? customChars.filter((char) => typeof char === 'string') : []
     const book = await createBook(typeof title === 'string' ? title : '', text, chars)
     const { chapters: _chapters, ...summary } = book
@@ -131,11 +235,27 @@ export async function deleteBookHandler(req: Request, res: Response): Promise<vo
   try {
     const book = await readBook(req.params.id)
     await novelJobManager.removeForBook(book.id)
-    // Scan books are only removed from the shelf; the source .txt stays untouched and
-    // is excluded so the next scan does not put it back.
-    if (book.source === 'scan' && book.filePath) await excludeScanPath(book.filePath)
+    // Scan books are only removed from the shelf; the source file stays untouched and
+    // is excluded so the next scan does not put it back (archive books key by entry).
+    if (book.source === 'scan' && book.filePath) await excludeScanPath(book.filePath, book.archiveEntry)
     await deleteBook(book.id)
     ok(res, { id: book.id })
+  } catch (err) {
+    fail(res, err, statusOf(err))
+  }
+}
+
+/** Empties the shelf. Scan files are excluded so a later scan will not refill it. */
+export async function clearBooksHandler(_req: Request, res: Response): Promise<void> {
+  try {
+    const books = await listBooks()
+    const scanItems = books
+      .filter((book) => book.source === 'scan' && book.filePath)
+      .map((book) => ({ filePath: book.filePath as string, archiveEntry: book.archiveEntry }))
+    await excludeScanPaths(scanItems)
+    const removed = await clearBooks()
+    await novelJobManager.removeForBooks(removed.map((book) => book.id))
+    ok(res, { removed: removed.length })
   } catch (err) {
     fail(res, err, statusOf(err))
   }

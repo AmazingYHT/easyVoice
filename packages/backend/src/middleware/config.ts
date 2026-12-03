@@ -36,7 +36,8 @@ export function createMiddlewareConfig({ isDev, rateLimit, rateLimitWindow }: Mi
   const pass = (_req: Request, _res: Response, next: NextFunction) => next()
   return {
     cors: cors(),
-    json: express.json({ limit: '20mb' }),
+    // Novel import accepts up to 8M chars (~24MB as JSON), so allow headroom above that.
+    json: express.json({ limit: '64mb' }),
     requestLogger: requestLoggerMiddleware,
     helmet: USE_HELMET ? useHelmet : pass,
     limiter: USE_LIMIT ? useLimiter : pass,

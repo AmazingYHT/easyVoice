@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <h1>小说书架</h1>
-        <p>扫描服务器上的小说目录，或用浏览器导入 txt；点开书籍即可阅读并转成有声</p>
+        <p>扫描服务器上的小说目录，或用浏览器导入 txt / epub / pdf / mobi / zip / rar；点开书籍即可阅读并转成有声</p>
       </div>
       <div class="head-actions">
         <el-button type="primary" @click="openScanDialog">扫描本地书籍</el-button>
@@ -11,29 +11,61 @@
           ref="uploadRef"
           :auto-upload="false"
           :show-file-list="false"
-          accept=".txt"
+          accept=".txt,.epub,.pdf,.mobi,.zip,.rar"
           :on-change="handleFile"
         >
-          <el-button>上传 txt</el-button>
+          <el-button>上传 txt / epub / pdf / mobi / 压缩包</el-button>
         </el-upload>
         <el-button @click="openPaste">粘贴文本</el-button>
       </div>
     </div>
 
     <div class="toolbar">
-      <el-input v-model="keyword" class="search" placeholder="搜索书名或作者" clearable />
-      <span class="hint">共 {{ filteredBooks.length }} 本</span>
+      <el-input v-model="keyword" class="search" placeholder="搜索书名、作者或文件夹" clearable />
+      <span class="hint">{{ countHint }}</span>
       <span class="spacer" />
+      <el-button text type="danger" :disabled="!books.length" :loading="clearing" @click="clearAllBooks">
+        清空书架
+      </el-button>
       <el-button text :loading="booksLoading" @click="loadBooks">刷新</el-button>
     </div>
 
-    <div v-loading="booksLoading" class="shelf">
-      <div v-if="!filteredBooks.length" class="empty">
-        <p>{{ books.length ? '没有匹配的书籍' : '书架还是空的' }}</p>
+    <nav v-if="!searchActive && folderPath.length" class="crumbs">
+      <a class="crumb" @click="goTo([])">全部</a>
+      <template v-for="(segment, index) in folderPath" :key="index">
+        <span class="crumb-sep">/</span>
+        <a v-if="index < folderPath.length - 1" class="crumb" @click="goTo(folderPath.slice(0, index + 1))">
+          {{ segment }}
+        </a>
+        <span v-else class="crumb current">{{ segment }}</span>
+      </template>
+    </nav>
+
+    <div v-loading="booksLoading || clearing" class="shelf">
+      <div v-if="!visibleFolders.length && !filteredBooks.length" class="empty">
+        <p>{{ emptyText }}</p>
         <el-button v-if="!books.length" type="primary" plain @click="openScanDialog">扫描本地书籍</el-button>
+        <el-button v-else-if="folderPath.length" text @click="goTo([])">返回全部</el-button>
       </div>
 
-      <div v-for="book in filteredBooks" :key="book.id" class="book-card" @click="openBook(book)">
+      <div
+        v-for="folder in visibleFolders"
+        :key="`folder:${folder.path.join('/')}`"
+        class="book-card folder-card"
+        :class="{ 'archive-card': folder.archive }"
+        @click="enterFolder(folder)"
+      >
+        <div class="folder-face">
+          <el-icon :size="46"><Box v-if="folder.archive" /><Folder v-else /></el-icon>
+          <span v-if="folder.archive" class="archive-tag">{{ folder.name.split('.').pop()?.toUpperCase() }}</span>
+        </div>
+        <div class="book-info">
+          <div class="book-name" :title="folder.name">{{ folder.name }}</div>
+          <div class="book-sub">{{ folder.count }} 本</div>
+        </div>
+      </div>
+
+      <div v-for="book in pagedBooks" :key="book.id" class="book-card" @click="openBook(book)">
         <div class="cover-wrap">
           <NovelCover :seed="book.id" :title="book.title" :author="book.author" />
           <span class="source-tag">{{ book.source === 'scan' ? '本地' : '导入' }}</span>
@@ -50,9 +82,24 @@
         <div class="book-info">
           <div class="book-name" :title="book.title">{{ book.title }}</div>
           <div class="book-sub">{{ book.author || '未知作者' }}</div>
-          <div class="book-meta">{{ book.chapterCount }} 章 · {{ formatChars(book.charCount) }}</div>
+          <div class="book-meta">
+            {{ book.chapterCount }} 章 · {{ formatChars(book.charCount) }}
+            <span class="book-format">{{ formatLabel(book) }}</span>
+          </div>
         </div>
       </div>
+    </div>
+
+    <div v-if="filteredBooks.length" class="pager">
+      <el-pagination
+        v-model:current-page="currentPage"
+        v-model:page-size="pageSize"
+        :total="filteredBooks.length"
+        :page-sizes="[48, 96, 192]"
+        layout="total, sizes, prev, pager, next"
+        background
+        hide-on-single-page
+      />
     </div>
 
     <el-dialog v-model="scanDialog" title="本地书库" width="660px">
@@ -60,7 +107,7 @@
         type="info"
         :closable="false"
         show-icon
-        title="扫描服务器本机目录里的 .txt 小说（含子目录）。Docker 部署需先把宿主机目录挂载进容器，再填写容器内路径。"
+        title="扫描服务器本机目录里的 .txt / .epub / .pdf / .mobi 小说和 .zip / .rar 压缩包（含子目录，压缩包内的每个小说文件单独入库）。Docker 部署需先把宿主机目录挂载进容器，再填写容器内路径。"
       />
 
       <div class="library-dir">
@@ -91,12 +138,68 @@
 
       <template #footer>
         <div class="scan-foot">
-          <el-button text size="small" :disabled="!library.excludedCount" @click="restoreExcluded">
+          <el-button text size="small" :disabled="!library.excludedCount" @click="openRestoreDialog">
             恢复已移除书籍{{ library.excludedCount ? `（${library.excludedCount}）` : '' }}
           </el-button>
           <span class="spacer" />
           <el-button @click="scanDialog = false">关闭</el-button>
           <el-button type="primary" :loading="scanning" @click="runScan()">开始扫描</el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="restoreDialog" title="恢复已移除书籍" width="640px" append-to-body>
+      <p class="restore-tip">勾选后恢复到书架，恢复时会重新扫描；源 txt 已不存在的无法恢复。</p>
+      <el-input
+        v-model="restoreKeyword"
+        class="restore-search"
+        placeholder="搜索书名或作者"
+        clearable
+      />
+      <div v-loading="excludedLoading" class="restore-list">
+        <el-checkbox-group v-model="restoreSelected">
+          <el-checkbox v-for="book in pagedExcludedBooks" :key="book.path" :value="book.path" class="restore-item">
+            <span class="restore-main">
+              <span class="restore-title">{{ book.title }}</span>
+              <span class="restore-sub">
+                {{ book.author || '未知作者' }}
+                <el-tag v-if="!book.exists" size="small" type="danger">文件不存在</el-tag>
+              </span>
+              <span class="restore-path">{{ displayExcludedPath(book.path) }}</span>
+            </span>
+          </el-checkbox>
+        </el-checkbox-group>
+        <div v-if="!excludedLoading && !excludedBooks.length" class="restore-empty">没有被移除的书籍</div>
+        <div v-else-if="!excludedLoading && !filteredExcludedBooks.length" class="restore-empty">
+          没有匹配的书籍
+        </div>
+      </div>
+      <el-pagination
+        v-if="filteredExcludedBooks.length"
+        v-model:current-page="restorePage"
+        class="restore-pager"
+        :page-size="RESTORE_PAGE_SIZE"
+        :total="filteredExcludedBooks.length"
+        layout="prev, pager, next"
+        background
+      />
+      <template #footer>
+        <div class="scan-foot">
+          <el-button text size="small" :disabled="!filteredExcludedBooks.length" @click="toggleAllRestore">
+            {{ allRestoreSelected ? '取消全选' : '全选' }}
+          </el-button>
+          <el-button text size="small" :disabled="!filteredExcludedBooks.length" @click="invertRestore">
+            反选
+          </el-button>
+          <span class="restore-count">
+            已选 {{ restoreSelected.length }} / {{ excludedBooks.length }}
+          </span>
+          <span class="spacer" />
+          <el-button :loading="restoring" :disabled="!excludedBooks.length" @click="restoreAll">一键恢复</el-button>
+          <el-button @click="restoreDialog = false">关闭</el-button>
+          <el-button type="primary" :loading="restoring" :disabled="!restoreSelected.length" @click="submitRestore">
+            恢复所选
+          </el-button>
         </div>
       </template>
     </el-dialog>
@@ -119,21 +222,27 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { Box, Folder } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadFile, UploadInstance } from 'element-plus'
 import NovelCover from '@/components/NovelCover.vue'
 import {
   addLibrarySource,
-  clearExcludedBooks,
+  clearBooks,
   createBook,
+  createBookFromFile,
   deleteBook,
   getLibrary,
   listBooks,
+  listExcludedBooks,
   removeLibrarySource,
+  restoreExcludedBooks,
   scanLibrary,
+  type BookFormat,
   type BookSummary,
+  type ExcludedBook,
   type LibraryInfo,
   type LibrarySource,
 } from '@/api/novel'
@@ -142,7 +251,10 @@ const router = useRouter()
 const uploadRef = ref<UploadInstance>()
 const books = ref<BookSummary[]>([])
 const booksLoading = ref(false)
+const clearing = ref(false)
 const keyword = ref('')
+const pageSize = ref(96)
+const currentPage = ref(1)
 
 const scanDialog = ref(false)
 const scanning = ref(false)
@@ -150,20 +262,159 @@ const addingSource = ref(false)
 const newSource = ref('')
 const library = ref<LibraryInfo>({ defaultDir: '', sources: [], excludedCount: 0 })
 
+const restoreDialog = ref(false)
+const excludedLoading = ref(false)
+const excludedBooks = ref<ExcludedBook[]>([])
+const restoreSelected = ref<string[]>([])
+const restoreKeyword = ref('')
+const restorePage = ref(1)
+const RESTORE_PAGE_SIZE = 20
+const restoring = ref(false)
+
+const filteredExcludedBooks = computed(() => {
+  const key = restoreKeyword.value.trim().toLowerCase()
+  if (!key) return excludedBooks.value
+  return excludedBooks.value.filter(
+    (book) =>
+      book.title.toLowerCase().includes(key) ||
+      (book.author || '').toLowerCase().includes(key)
+  )
+})
+
+const pagedExcludedBooks = computed(() => {
+  const start = (restorePage.value - 1) * RESTORE_PAGE_SIZE
+  return filteredExcludedBooks.value.slice(start, start + RESTORE_PAGE_SIZE)
+})
+
 const pasteDialog = ref(false)
 const pasteTitle = ref('')
 const pasteText = ref('')
 const pasteLoading = ref(false)
 
+interface FolderEntry {
+  name: string
+  path: string[]
+  count: number
+  /** true for a zip/rar card that lists its inner books flat */
+  archive: boolean
+}
+
+const folderPath = ref<string[]>([])
+const searchActive = computed(() => keyword.value.trim().length > 0)
+
+function bookSegments(book: BookSummary): string[] {
+  if (!book.relPath) return []
+  return book.relPath.split(/[\\/]/).filter(Boolean)
+}
+
+function isInFolder(book: BookSummary, folder: string[]): boolean {
+  const segments = bookSegments(book)
+  return folder.every((segment, index) => segments[index] === segment)
+}
+
+const currentFolders = computed<FolderEntry[]>(() => {
+  const counts = new Map<string, number>()
+  for (const book of books.value) {
+    if (book.source !== 'scan' || !book.relPath) continue
+    if (!isInFolder(book, folderPath.value)) continue
+    const segments = bookSegments(book)
+    if (segments.length <= folderPath.value.length + 1) continue
+    const next = segments[folderPath.value.length]
+    counts.set(next, (counts.get(next) || 0) + 1)
+  }
+  return [...counts.entries()]
+    .map(([name, count]) => ({
+      name,
+      count,
+      path: [...folderPath.value, name],
+      archive: /\.(zip|rar)$/i.test(name),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
+})
+
+const visibleFolders = computed(() => (searchActive.value ? [] : currentFolders.value))
+
+const currentBooks = computed(() => {
+  const folder = folderPath.value
+  return books.value.filter((book) => {
+    if (book.source !== 'scan') return folder.length === 0
+    // 旧数据可能没有 relPath，统一归到书库根目录展示
+    if (!book.relPath) return folder.length === 0
+    const segments = bookSegments(book)
+    return segments.length === folder.length + 1 && isInFolder(book, folder)
+  })
+})
+
 const filteredBooks = computed(() => {
   const key = keyword.value.trim().toLowerCase()
-  if (!key) return books.value
+  if (!key) return currentBooks.value
   return books.value.filter(
-    (book) => book.title.toLowerCase().includes(key) || (book.author || '').toLowerCase().includes(key)
+    (book) =>
+      book.title.toLowerCase().includes(key) ||
+      (book.author || '').toLowerCase().includes(key) ||
+      (book.relPath || '').toLowerCase().includes(key)
   )
 })
 
+const pagedBooks = computed(() => {
+  const start = (currentPage.value - 1) * pageSize.value
+  return filteredBooks.value.slice(start, start + pageSize.value)
+})
+
+watch([keyword, folderPath, pageSize], () => {
+  currentPage.value = 1
+})
+
+watch(
+  () => filteredBooks.value.length,
+  (total) => {
+    const pages = Math.max(1, Math.ceil(total / pageSize.value))
+    if (currentPage.value > pages) currentPage.value = pages
+  }
+)
+
+watch([restoreKeyword, () => excludedBooks.value.length], () => {
+  restorePage.value = 1
+})
+
+watch(
+  () => filteredExcludedBooks.value.length,
+  (total) => {
+    const pages = Math.max(1, Math.ceil(total / RESTORE_PAGE_SIZE))
+    if (restorePage.value > pages) restorePage.value = pages
+  }
+)
+
+const currentTotal = computed(
+  () => currentBooks.value.length + currentFolders.value.reduce((sum, folder) => sum + folder.count, 0)
+)
+
+const countHint = computed(() =>
+  searchActive.value ? `找到 ${filteredBooks.value.length} 本` : `共 ${currentTotal.value} 本`
+)
+
+const emptyText = computed(() => {
+  if (searchActive.value) return '没有匹配的书籍'
+  if (folderPath.value.length) return '该文件夹下没有书籍'
+  return '书架还是空的'
+})
+
+function enterFolder(folder: FolderEntry) {
+  folderPath.value = folder.path
+}
+
+function goTo(path: string[]) {
+  folderPath.value = path
+}
+
 const formatChars = (chars: number) => (chars >= 10000 ? `${(chars / 10000).toFixed(1)} 万字` : `${chars} 字`)
+/** Archive members show container + inner format, e.g. "ZIP · TXT". */
+const formatLabel = (book: { format?: BookFormat; archivePath?: string }) => {
+  const inner = (book.format || 'txt').toUpperCase()
+  if (!book.archivePath) return inner
+  return `${/\.rar$/i.test(book.archivePath) ? 'RAR' : 'ZIP'} · ${inner}`
+}
+const displayExcludedPath = (value: string) => value.replace(/\u0001/g, ' › ')
 
 async function loadBooks() {
   booksLoading.value = true
@@ -249,14 +500,79 @@ async function removeSource(source: LibrarySource) {
   }
 }
 
-async function restoreExcluded() {
+const allRestoreSelected = computed(
+  () =>
+    filteredExcludedBooks.value.length > 0 &&
+    filteredExcludedBooks.value.every((book) => restoreSelected.value.includes(book.path))
+)
+
+async function openRestoreDialog() {
+  restoreDialog.value = true
+  restoreSelected.value = []
+  restoreKeyword.value = ''
+  restorePage.value = 1
+  excludedLoading.value = true
   try {
-    const { cleared } = await clearExcludedBooks()
-    ElMessage.success(`已恢复 ${cleared} 本被隐藏的书籍，重新扫描即可回到书架`)
-    await Promise.all([loadLibrary(), runScan()])
+    excludedBooks.value = await listExcludedBooks()
   } catch (err) {
     ElMessage.error((err as Error).message)
+  } finally {
+    excludedLoading.value = false
   }
+}
+
+function toggleAllRestore() {
+  const paths = filteredExcludedBooks.value.map((book) => book.path)
+  if (allRestoreSelected.value) {
+    const drop = new Set(paths)
+    restoreSelected.value = restoreSelected.value.filter((path) => !drop.has(path))
+  } else {
+    restoreSelected.value = [...new Set([...restoreSelected.value, ...paths])]
+  }
+}
+
+function invertRestore() {
+  const selected = new Set(restoreSelected.value)
+  const inverted = filteredExcludedBooks.value
+    .filter((book) => !selected.has(book.path))
+    .map((book) => book.path)
+  const visible = new Set(filteredExcludedBooks.value.map((book) => book.path))
+  restoreSelected.value = [...restoreSelected.value.filter((path) => !visible.has(path)), ...inverted]
+}
+
+async function restorePaths(paths: string[]) {
+  if (!paths.length) return
+  restoring.value = true
+  try {
+    const { restored } = await restoreExcludedBooks(paths)
+    restoreDialog.value = false
+    ElMessage.success(`已恢复 ${restored} 本，正在重新扫描…`)
+    await runScan()
+    await loadLibrary()
+  } catch (err) {
+    ElMessage.error((err as Error).message)
+  } finally {
+    restoring.value = false
+  }
+}
+
+async function submitRestore() {
+  await restorePaths([...restoreSelected.value])
+}
+
+async function restoreAll() {
+  const total = excludedBooks.value.length
+  if (!total) return
+  try {
+    await ElMessageBox.confirm(`确定恢复全部 ${total} 本已移除书籍？`, '一键恢复', {
+      confirmButtonText: '恢复全部',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  await restorePaths(excludedBooks.value.map((book) => book.path))
 }
 
 function handleCommand(command: string, book: BookSummary) {
@@ -288,30 +604,129 @@ async function removeBook(book: BookSummary) {
   }
 }
 
+async function clearAllBooks() {
+  const total = books.value.length
+  if (!total) return
+  try {
+    await ElMessageBox.confirm(
+      `将清空书架上的全部 ${total} 本书。\n扫描书：源 txt 保留，之后重新扫描不会再出现，可在书库对话框恢复；\n导入书：删除存储副本；所有书籍的生成任务与音频也会一并清除。`,
+      '清空书架',
+      { confirmButtonText: '清空', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
+  clearing.value = true
+  try {
+    const { removed } = await clearBooks()
+    books.value = []
+    folderPath.value = []
+    keyword.value = ''
+    currentPage.value = 1
+    await loadLibrary()
+    ElMessage.success(`已清空书架（${removed} 本）`)
+  } catch (err) {
+    ElMessage.error((err as Error).message)
+  } finally {
+    clearing.value = false
+  }
+}
+
+function decodeStrict(buffer: ArrayBuffer, encoding: string): string | null {
+  try {
+    return new TextDecoder(encoding, { fatal: true }).decode(buffer)
+  } catch {
+    return null
+  }
+}
+
+const FREQUENT_HANZI = new Set(
+  '的一是在不了有和人这中大为上个国我以要他时来用们生到作地于出就分对成会可主发年动同工也能下过子说产种面而方后多定行学法所民得经十三之进着等部度家电力里如水化高自二理起小物现实加量都两体制机当使点从业本去把性好应开它合还因由其些然前外天政四日那社义事平形相全表间样与关各重新线内数正心反你明看原又么利比或但质气第向道命此变条只没结解问意建月公无系军很情者最立代想已通并提直题党程展五果料象员革位入常文总次品式活设及管特件长求老头基资边流路级少图山统接知较将组见计别她手角期根论运农指几九区强放决西被干做必战先回则任取据处理世车价济报步海言论真给级数与门即保治北造百规热领七海口东导器压志金增争阶油思术极交受联什认六共权收证改清己美再采转更单风切打白教速花带安场身例务具万每目至达走积示议声斗完类八离华名确才科张信马节话米整空元况今集温传土许群广石记需段研界拉林律叫且究观越织装影算低持音众书布复容儿须际商非验连断深难近矿千周委素技备半办青省列习响约支般史感劳便团往酸历市克何除消构府称太准精值号率族维划选标写存候毛亲快效斯院查江型眼王按格养易置派层片始却专状育厂京识适属圆包火住调满县局照参红细引听该铁价严龙飞'
+)
+
+function textScore(text: string): number {
+  const sample = text.slice(0, 50000)
+  if (!sample) return 0
+  let score = 0
+  for (const char of sample) {
+    const code = char.codePointAt(0) as number
+    if (code === 0x0a || code === 0x0d || code === 0x09) score += 0.1
+    else if (code === 0xfffd || code < 0x20) score -= 5
+    else if (code >= 0x20 && code <= 0x7e) score += 1
+    else if (
+      (code >= 0x3000 && code <= 0x303f) ||
+      (code >= 0xff00 && code <= 0xffef) ||
+      (code >= 0x2010 && code <= 0x206f)
+    ) {
+      score += 1
+    } else if (FREQUENT_HANZI.has(char)) score += 2
+    else if (code >= 0x4e00 && code <= 0x9fff) score += 0.2
+    else score -= 1
+  }
+  return score / sample.length
+}
+
 async function readTextFile(file: File): Promise<string> {
   const buffer = await file.arrayBuffer()
-  for (const encoding of ['utf-8', 'gb18030']) {
-    try {
-      return new TextDecoder(encoding, { fatal: true }).decode(buffer)
-    } catch {
-      // try the next encoding
+  const bytes = new Uint8Array(buffer)
+  const head = (values: number[]) => values.every((value, index) => bytes[index] === value)
+  if (head([0xef, 0xbb, 0xbf])) return new TextDecoder('utf-8').decode(new Uint8Array(buffer, 3))
+  if (head([0xff, 0xfe])) return new TextDecoder('utf-16le').decode(new Uint8Array(buffer, 2))
+  if (head([0xfe, 0xff])) return new TextDecoder('utf-16be').decode(new Uint8Array(buffer, 2))
+  const utf8 = decodeStrict(buffer, 'utf-8')
+  if (utf8 !== null) return utf8
+
+  // No BOM and not UTF-8: score the likely encodings and keep the most readable text,
+  // so GB18030 files with stray bytes and BOM-less UTF-16 both import correctly.
+  const candidates: string[] = []
+  for (const encoding of ['gb18030', 'utf-16le', 'utf-16be', 'utf-8'] as const) {
+    if ((encoding === 'utf-16le' || encoding === 'utf-16be') && bytes.length % 2 !== 0) continue
+    candidates.push(new TextDecoder(encoding).decode(buffer))
+  }
+  let best = candidates[0]
+  let bestScore = textScore(best)
+  for (const candidate of candidates.slice(1)) {
+    const score = textScore(candidate)
+    if (score > bestScore) {
+      best = candidate
+      bestScore = score
     }
   }
-  return new TextDecoder('utf-8').decode(buffer)
+  return best
+}
+
+function afterImport(book: { id: string; title: string; chapterCount: number; imported?: number }) {
+  const count = book.imported ?? 1
+  ElMessage.success(
+    count > 1 ? `已导入 ${count} 本，进入《${book.title}》` : `已导入：${book.title}（${book.chapterCount} 章）`
+  )
+  router.push(`/novel/${book.id}`)
 }
 
 async function importBook(title: string, text: string) {
-  const book = await createBook(title, text)
-  ElMessage.success(`已导入：${book.title}（${book.chapterCount} 章）`)
-  router.push(`/novel/${book.id}`)
+  afterImport(await createBook(title, text))
+}
+
+function toBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer)
+  let binary = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  return btoa(binary)
 }
 
 async function handleFile(uploadFile: UploadFile) {
   const raw = uploadFile.raw
   if (!raw) return
   try {
-    const text = await readTextFile(raw)
-    await importBook(raw.name.replace(/\.txt$/i, ''), text)
+    if (/\.(epub|pdf|mobi|zip|rar)$/i.test(raw.name)) {
+      afterImport(await createBookFromFile(raw.name, toBase64(await raw.arrayBuffer())))
+    } else {
+      const text = await readTextFile(raw)
+      await importBook(raw.name.replace(/\.txt$/i, ''), text)
+    }
   } catch (err) {
     ElMessage.error((err as Error).message)
   } finally {
@@ -392,11 +807,39 @@ onMounted(() => {
 .spacer {
   flex: 1;
 }
+.crumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: -4px 0 16px;
+  font-size: 13px;
+}
+.crumb {
+  color: var(--ev-text-muted, #6b7280);
+  cursor: pointer;
+  &:hover {
+    color: var(--ev-accent, #409eff);
+  }
+  &.current {
+    color: var(--ev-text);
+    cursor: default;
+    font-weight: 600;
+  }
+}
+.crumb-sep {
+  color: var(--ev-text-muted, #c0c4cc);
+}
 .shelf {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
   gap: 22px 18px;
   min-height: 200px;
+}
+.pager {
+  display: flex;
+  justify-content: center;
+  margin-top: 24px;
 }
 .empty {
   grid-column: 1 / -1;
@@ -420,6 +863,37 @@ onMounted(() => {
 }
 .cover-wrap {
   position: relative;
+}
+.folder-face {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  border-radius: 8px;
+  color: #fff;
+  background: linear-gradient(150deg, hsl(38 76% 60%) 0%, hsl(26 70% 46%) 100%);
+  box-shadow: inset -10px 0 18px -12px rgba(0, 0, 0, 0.35), 0 6px 14px -8px rgba(0, 0, 0, 0.35);
+  transition: filter 0.18s ease;
+}
+.folder-card:hover .folder-face {
+  filter: brightness(1.04);
+}
+.archive-card .folder-face {
+  background: linear-gradient(150deg, hsl(210 62% 56%) 0%, hsl(228 58% 40%) 100%);
+}
+.archive-tag {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+  color: #fff;
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  backdrop-filter: blur(2px);
 }
 .source-tag {
   position: absolute;
@@ -471,6 +945,17 @@ onMounted(() => {
   margin-top: 2px;
   font-size: 12px;
   color: var(--ev-text-muted, #9ca3af);
+}
+.book-format {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--ev-border, #d1d5db);
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ev-text-muted, #6b7280);
+  vertical-align: 1px;
 }
 .library-dir {
   margin: 12px 0;
@@ -524,6 +1009,77 @@ onMounted(() => {
   display: flex;
   align-items: center;
   width: 100%;
+}
+.restore-tip {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--ev-text-muted, #6b7280);
+}
+.restore-search {
+  margin-bottom: 10px;
+}
+.restore-pager {
+  margin-top: 10px;
+  display: flex;
+  justify-content: center;
+}
+.restore-list {
+  max-height: 360px;
+  min-height: 90px;
+  overflow-y: auto;
+  :deep(.el-checkbox-group) {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+}
+.restore-item {
+  display: flex;
+  align-items: flex-start;
+  height: auto;
+  margin-right: 0;
+  padding: 8px 10px;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  border-radius: 8px;
+  :deep(.el-checkbox__input) {
+    margin-top: 2px;
+  }
+  :deep(.el-checkbox__label) {
+    min-width: 0;
+  }
+}
+.restore-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.restore-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ev-text);
+}
+.restore-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ev-text-muted, #6b7280);
+}
+.restore-path {
+  font-size: 11px;
+  color: var(--ev-text-muted, #9ca3af);
+  word-break: break-all;
+}
+.restore-empty {
+  padding: 30px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ev-text-muted, #9ca3af);
+}
+.restore-count {
+  font-size: 12px;
+  color: var(--ev-text-muted, #6b7280);
 }
 @media (max-width: 768px) {
   .novel-page {

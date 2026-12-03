@@ -1,8 +1,19 @@
 import fs from 'fs/promises'
 import path from 'path'
 import { NOVEL_DIR, NOVEL_LIBRARY_DIR } from '../config'
-import { analyseTextFile, listBooks, parseFileName, scanBookId, updateBooks } from './storage'
-import type { BookSummary, LibraryInfo, LibrarySource, ScanResult } from './types'
+import { archiveKindOf, listArchiveNovels, readArchiveNovel } from './archive'
+import {
+  ANALYSIS_VERSION,
+  analyseBuffer,
+  analyseTextFile,
+  flattenArchiveRelPath,
+  formatOfName,
+  listBooks,
+  parseFileName,
+  scanBookId,
+  updateBooks,
+} from './storage'
+import type { BookFormat, BookSummary, ExcludedBook, LibraryInfo, LibrarySource, ScanResult } from './types'
 
 const LIBRARY_STATE = path.join(NOVEL_DIR, 'library.json')
 const MAX_FILE_SIZE = 50 * 1024 * 1024
@@ -31,6 +42,30 @@ const samePath = (a: string, b: string): boolean => {
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
 }
 
+/** Exclusion keys for books inside archives are `archiveKey\u0001entry`. */
+const EXCLUSION_SEP = '\u0001'
+
+function pathKey(filePath: string): string {
+  const resolved = path.resolve(filePath)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+function exclusionKeyOf(filePath: string, archiveEntry?: string): string {
+  const base = pathKey(filePath)
+  return archiveEntry ? `${base}${EXCLUSION_SEP}${archiveEntry}` : base
+}
+
+function splitExclusion(key: string): { base: string; entry?: string } {
+  const index = key.indexOf(EXCLUSION_SEP)
+  return index < 0 ? { base: key } : { base: key.slice(0, index), entry: key.slice(index + 1) }
+}
+
+/** Legacy entries are absolute paths; archive entries keep the raw inner name. */
+function normalizeExclusion(raw: string): string {
+  const { base, entry } = splitExclusion(raw)
+  return entry ? `${pathKey(base)}${EXCLUSION_SEP}${entry}` : pathKey(base)
+}
+
 /** True when `child` is strictly inside `parent`. */
 function isInside(child: string, parent: string): boolean {
   const rel = path.relative(path.resolve(parent), path.resolve(child))
@@ -53,7 +88,10 @@ async function readState(): Promise<LibraryState> {
     const excluded = Array.isArray(rawExcluded)
       ? rawExcluded.filter((item: unknown): item is string => typeof item === 'string' && !!item.trim())
       : []
-    state = { sources: sources.map((item) => path.resolve(item)), excluded: excluded.map((item) => path.resolve(item)) }
+    state = {
+      sources: sources.map((item) => path.resolve(item)),
+      excluded: excluded.map(normalizeExclusion),
+    }
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
   }
@@ -123,7 +161,7 @@ export async function removeLibrarySource(raw: unknown): Promise<{ info: Library
   await withStateLock(async () => {
     const state = await readState()
     state.sources = state.sources.filter((item) => !samePath(item, dir))
-    state.excluded = state.excluded.filter((item) => !isInside(item, dir))
+    state.excluded = state.excluded.filter((item) => !isInside(splitExclusion(item).base, dir))
     await writeState(state)
   })
 
@@ -137,23 +175,70 @@ export async function removeLibrarySource(raw: unknown): Promise<{ info: Library
   return { info: await toInfo(await readState(), books), removedBooks }
 }
 
-export async function excludeScanPath(filePath: string): Promise<void> {
+export async function excludeScanPath(filePath: string, archiveEntry?: string): Promise<void> {
+  const key = exclusionKeyOf(filePath, archiveEntry)
   await withStateLock(async () => {
     const state = await readState()
-    if (!state.excluded.some((item) => samePath(item, filePath))) {
-      state.excluded.push(path.resolve(filePath))
+    if (!state.excluded.includes(key)) {
+      state.excluded.push(key)
       await writeState(state)
     }
   })
 }
 
-export async function clearExcluded(): Promise<number> {
+/** Excludes many scan books in one write, used by the bulk shelf clear. */
+export async function excludeScanPaths(
+  items: Array<{ filePath: string; archiveEntry?: string }>
+): Promise<number> {
+  if (!items.length) return 0
   return withStateLock(async () => {
     const state = await readState()
-    const count = state.excluded.length
-    state.excluded = []
-    await writeState(state)
-    return count
+    const seen = new Set(state.excluded)
+    let added = 0
+    for (const item of items) {
+      const key = exclusionKeyOf(item.filePath, item.archiveEntry)
+      if (seen.has(key)) continue
+      seen.add(key)
+      state.excluded.push(key)
+      added += 1
+    }
+    if (added) await writeState(state)
+    return added
+  })
+}
+
+/** Removed-but-restorable scan books, for selective restore in the UI. */
+export async function listExcluded(): Promise<ExcludedBook[]> {
+  const state = await readState()
+  return mapLimit(state.excluded, 16, async (key) => {
+    const { base, entry } = splitExclusion(key)
+    let exists = false
+    try {
+      exists = (await fs.stat(base)).isFile()
+    } catch {
+      exists = false
+    }
+    const parsed = parseFileName(path.basename(entry ?? base))
+    return { path: key, title: parsed.title, author: parsed.author, exists }
+  })
+}
+
+/** Removes the given paths from the exclusion list; a rescan brings them back. */
+export async function restoreExcluded(rawPaths: unknown): Promise<number> {
+  const targets = Array.isArray(rawPaths)
+    ? rawPaths
+        .filter((item): item is string => typeof item === 'string' && !!item.trim())
+        .map((item) => normalizeExclusion(item))
+    : []
+  if (!targets.length) throw new Error('请选择要恢复的书籍')
+  return withStateLock(async () => {
+    const state = await readState()
+    const keys = new Set(targets)
+    const before = state.excluded.length
+    state.excluded = state.excluded.filter((item) => !keys.has(item))
+    const restored = before - state.excluded.length
+    if (restored) await writeState(state)
+    return restored
   })
 }
 
@@ -161,7 +246,7 @@ export async function clearExcluded(): Promise<number> {
 // Scanning
 // ---------------------------------------------------------------------------------------
 
-async function walkTxtFiles(root: string, out: string[], depth = 0): Promise<void> {
+async function walkBookFiles(root: string, out: string[], depth = 0): Promise<void> {
   if (depth > MAX_DEPTH || out.length >= MAX_FILES) return
   let entries
   try {
@@ -178,8 +263,8 @@ async function walkTxtFiles(root: string, out: string[], depth = 0): Promise<voi
       if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) continue
       // Never ingest the app's own data dirs (the default library is the exception).
       if (isInside(abs, NOVEL_DIR) && !isInside(abs, NOVEL_LIBRARY_DIR)) continue
-      await walkTxtFiles(abs, out, depth + 1)
-    } else if (entry.isFile() && /\.txt$/i.test(entry.name)) {
+      await walkBookFiles(abs, out, depth + 1)
+    } else if (entry.isFile() && /\.(txt|epub|pdf|mobi|zip|rar)$/i.test(entry.name)) {
       out.push(abs)
     }
   }
@@ -210,7 +295,7 @@ export async function scanLibrary(onlyPath?: string): Promise<ScanResult> {
   const found: { filePath: string; source: string }[] = []
   for (const source of targets) {
     const files: string[] = []
-    await walkTxtFiles(source, files)
+    await walkBookFiles(source, files)
     for (const filePath of files) found.push({ filePath, source })
   }
 
@@ -227,30 +312,43 @@ export async function scanLibrary(onlyPath?: string): Promise<ScanResult> {
   const seen = new Set<string>()
   const touched: BookSummary[] = []
 
-  await mapLimit(found, 4, async ({ filePath, source }) => {
-    let stat
-    try {
-      stat = await fs.stat(filePath)
-    } catch {
-      return
-    }
-    if (!stat.isFile()) return
-    const id = scanBookId(filePath)
-    if (seen.has(id)) return
-    seen.add(id)
+  interface FoundNovel {
+    id: string
+    filePath: string
+    archiveEntry?: string
+    format: Extract<BookFormat, 'txt' | 'epub' | 'pdf' | 'mobi'>
+    size: number
+    mtime: string
+    relPath: string
+  }
 
-    const prev = existing.get(id)
-    const excluded = !prev && state.excluded.some((item) => samePath(item, filePath))
+  const scanNovel = async (unit: FoundNovel, archiveBuffer?: Buffer, archiveKind?: 'zip' | 'rar') => {
+    if (seen.has(unit.id)) return
+    seen.add(unit.id)
+
+    const prev = existing.get(unit.id)
+    const excluded = !prev && state.excluded.includes(exclusionKeyOf(unit.filePath, unit.archiveEntry))
     if (excluded) return
-    if (stat.size === 0 || stat.size > MAX_FILE_SIZE) {
-      skipped += 1
-      return
-    }
 
-    const mtime = new Date(stat.mtimeMs).toISOString()
-    if (prev && prev.fileSize === stat.size && prev.updatedAt === mtime) {
-      // File did not change, but re-scanning should still pick up title/author fixes.
-      const parsed = parseFileName(path.basename(filePath))
+    // A large book recorded with a single "全文" chapter is usually a decode failure from
+    // an older build; re-analyse it so a rescan repairs the record.
+    const suspicious = !!prev && prev.chapterCount <= 1 && unit.size > 100 * 1024
+    const staleAnalysis = !!prev && prev.analysisVersion !== ANALYSIS_VERSION
+    if (
+      prev &&
+      !suspicious &&
+      !staleAnalysis &&
+      prev.fileSize === unit.size &&
+      prev.updatedAt === unit.mtime
+    ) {
+      // EPUB/PDF/MOBI titles come from metadata inside the file; a filename must not
+      // override them.
+      if (unit.format !== 'txt' || unit.archiveEntry) {
+        unchanged += 1
+        return
+      }
+      // Plain txt: file did not change, but re-scanning should still pick up title/author fixes.
+      const parsed = parseFileName(path.basename(unit.filePath))
       const author = parsed.author || prev.author
       if (prev.title !== parsed.title || prev.author !== author) {
         touched.push({ ...prev, title: parsed.title, author })
@@ -262,35 +360,103 @@ export async function scanLibrary(onlyPath?: string): Promise<ScanResult> {
     }
 
     try {
-      const analysis = await analyseTextFile(filePath)
+      const analysis =
+        archiveBuffer && unit.archiveEntry && archiveKind
+          ? await analyseBuffer(
+              await readArchiveNovel(archiveBuffer, archiveKind, unit.archiveEntry),
+              unit.archiveEntry
+            )
+          : await analyseTextFile(unit.filePath)
       touched.push({
-        id,
+        id: unit.id,
         title: analysis.title,
         author: analysis.author,
         source: 'scan',
-        filePath,
-        relPath: path.relative(source, filePath) || path.basename(filePath),
-        fileSize: stat.size,
+        filePath: unit.filePath,
+        archivePath: unit.archiveEntry ? unit.filePath : undefined,
+        archiveEntry: unit.archiveEntry,
+        format: unit.format,
+        relPath: unit.relPath,
+        fileSize: unit.size,
         charCount: analysis.charCount,
         chapterCount: analysis.chapterCount,
+        analysisVersion: ANALYSIS_VERSION,
         addedAt: prev?.addedAt || new Date().toISOString(),
-        updatedAt: mtime,
+        updatedAt: unit.mtime,
       })
       if (prev) updated += 1
       else added += 1
     } catch {
       skipped += 1
     }
+  }
+
+  await mapLimit(found, 4, async ({ filePath, source }) => {
+    let stat
+    try {
+      stat = await fs.stat(filePath)
+    } catch {
+      return
+    }
+    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_FILE_SIZE) {
+      skipped += 1
+      return
+    }
+    const mtime = new Date(stat.mtimeMs).toISOString()
+    const archiveKind = archiveKindOf(filePath)
+
+    if (!archiveKind) {
+      await scanNovel({
+        id: scanBookId(filePath),
+        filePath,
+        format: formatOfName(filePath),
+        size: stat.size,
+        mtime,
+        relPath: path.relative(source, filePath) || path.basename(filePath),
+      })
+      return
+    }
+
+    let buffer: Buffer
+    let novels
+    try {
+      buffer = await fs.readFile(filePath)
+      novels = await listArchiveNovels(buffer, archiveKind)
+    } catch {
+      skipped += 1
+      return
+    }
+    if (!novels.length) {
+      skipped += 1
+      return
+    }
+    const archiveRel = path.relative(source, filePath) || path.basename(filePath)
+    for (const novel of novels) {
+      await scanNovel(
+        {
+          id: scanBookId(`${filePath}${EXCLUSION_SEP}${novel.entry}`),
+          filePath,
+          archiveEntry: novel.entry,
+          format: novel.format,
+          size: novel.size,
+          mtime,
+          relPath: flattenArchiveRelPath(`${archiveRel}/${novel.entry}`, filePath),
+        },
+        buffer,
+        archiveKind
+      )
+    }
   })
 
-  // Records whose file vanished from a scanned directory leave the shelf (adding a
-  // directory later re-discovers them).
+  // Records whose source vanished from a scanned directory leave the shelf (adding a
+  // directory later re-discovers them). Archive records survive their entry changing
+  // until the archive file itself disappears.
   const stale: string[] = []
   for (const book of existing.values()) {
     if (!book.filePath) continue
     if (!targets.some((target) => isInside(book.filePath as string, target))) continue
     if (seen.has(book.id)) continue
-    if (await dirExists(book.filePath)) continue
+    if (await fs.stat(book.filePath).then((stat) => stat.isFile(), () => false)) continue
     stale.push(book.id)
   }
 

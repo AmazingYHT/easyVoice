@@ -17,6 +17,7 @@
             <span>{{ book.author || '未知作者' }}</span>
             <span>{{ book.chapterCount }} 章</span>
             <span>{{ formatChars(book.charCount) }}</span>
+            <el-tag size="small" effect="plain">{{ formatLabel(book) }}</el-tag>
             <el-tag size="small" :type="book.source === 'scan' ? 'info' : ''" effect="plain">
               {{ book.source === 'scan' ? '本地书籍' : '导入书籍' }}
             </el-tag>
@@ -123,9 +124,28 @@
                 </div>
               </el-form-item>
               <el-form-item label="输出目录">
-                <el-input v-model="outputDirInput" clearable placeholder="留空使用默认目录" />
+                <div class="output-dir-row">
+                  <el-select
+                    v-model="outputDirInput"
+                    class="output-dir-select"
+                    clearable
+                    filterable
+                    allow-create
+                    default-first-option
+                    placeholder="默认目录"
+                  >
+                    <el-option label="默认目录" value="" />
+                    <el-option
+                      v-for="dir in outputDirOptions"
+                      :key="dir.path"
+                      :label="dir.path"
+                      :value="dir.path"
+                    />
+                  </el-select>
+                  <el-button text type="primary" @click="openOutputDirDialog">管理</el-button>
+                </div>
                 <div class="form-hint">
-                  默认 {{ defaultOutputHint }}/{{ book.title }}/生成时间；可填绝对路径，或相对项目根目录的路径
+                  默认 {{ defaultOutputHint }}/{{ book.title }}/生成时间；也可直接输入绝对路径，或相对项目根目录的路径。任务成功后会记住该目录，可在「管理」中复用或移除
                 </div>
               </el-form-item>
             </el-form>
@@ -212,6 +232,35 @@
       </el-row>
     </template>
 
+    <el-dialog v-model="outputDirDialog" title="输出目录管理" width="560px">
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        title="默认目录固定为服务器输出目录，不能移除；额外目录需要先在服务器上存在（Docker 部署请先把目录挂载进容器，再添加容器内路径）。"
+      />
+      <div class="output-dir-list">
+        <div
+          v-for="dir in novelConfig?.outputDirs || []"
+          :key="dir.path"
+          class="output-dir-item"
+        >
+          <code class="output-dir-path" :title="dir.path">{{ dir.path }}</code>
+          <el-tag v-if="!dir.exists" type="warning" size="small">不存在</el-tag>
+          <el-button text type="danger" size="small" @click="removeOutputDirByPath(dir.path)">移除</el-button>
+        </div>
+        <div v-if="!novelConfig?.outputDirs?.length" class="output-dir-empty">还没有额外目录</div>
+      </div>
+      <div class="output-dir-add">
+        <el-input
+          v-model="newOutputDir"
+          placeholder="服务器上的目录绝对路径，如 /out-nas"
+          @keyup.enter="submitOutputDir"
+        />
+        <el-button :loading="addingOutputDir" @click="submitOutputDir">添加</el-button>
+      </div>
+    </el-dialog>
+
     <el-dialog v-model="readerOpen" :title="chapterData?.title || '章节内容'" width="76%" top="5vh">
       <div class="reader-body">{{ chapterData?.content }}</div>
       <template #footer>
@@ -239,6 +288,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import NovelCover from '@/components/NovelCover.vue'
 import { useAudioConfigStore } from '@/stores/audioConfig'
 import {
+  addNovelOutputDir,
   cancelJob,
   clearFinishedJobs,
   createJob,
@@ -250,10 +300,13 @@ import {
   getChannels,
   getNovelConfig,
   listJobs,
+  removeNovelOutputDir,
   type BookDetail,
+  type BookFormat,
   type ChapterContent,
   type NovelChannel,
   type NovelChannelKey,
+  type NovelConfig,
   type NovelJob,
   type NovelJobStatus,
   type NovelOutput,
@@ -301,7 +354,11 @@ const volume = ref('+0%')
 const chaptersPerFile = ref(1)
 const creating = ref(false)
 const outputDirInput = ref('')
-const novelConfig = ref<{ outputDir: string } | null>(null)
+const novelConfig = ref<NovelConfig | null>(null)
+const outputDirOptions = computed(() => novelConfig.value?.outputDirs || [])
+const outputDirDialog = ref(false)
+const newOutputDir = ref('')
+const addingOutputDir = ref(false)
 
 const jobs = ref<NovelJob[]>([])
 const readerOpen = ref(false)
@@ -384,6 +441,11 @@ const statusText = (status: NovelJobStatus) => STATUS_TEXT[status] ?? status
 const statusType = (status: NovelJobStatus) => STATUS_TYPE[status] ?? 'info'
 const channelName = (key: NovelChannelKey) => channels.value.find((channel) => channel.key === key)?.name || key
 const formatChars = (chars: number) => (chars >= 10000 ? `${(chars / 10000).toFixed(1)} 万字` : `${chars} 字`)
+const formatLabel = (book: { format?: BookFormat; archivePath?: string }) => {
+  const inner = (book.format || 'txt').toUpperCase()
+  if (!book.archivePath) return inner
+  return `${/\.rar$/i.test(book.archivePath) ? 'RAR' : 'ZIP'} · ${inner}`
+}
 const formatSize = (bytes: number) =>
   bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`
 const defaultOutputHint = computed(() => novelConfig.value?.outputDir || 'novel-output')
@@ -446,9 +508,46 @@ async function loadConfig() {
   }
 }
 
+function openOutputDirDialog() {
+  outputDirDialog.value = true
+  newOutputDir.value = ''
+}
+
+async function submitOutputDir() {
+  const dir = newOutputDir.value.trim()
+  if (!dir) return
+  addingOutputDir.value = true
+  try {
+    novelConfig.value = await addNovelOutputDir(dir)
+    newOutputDir.value = ''
+    ElMessage.success('输出目录已添加')
+  } catch (err) {
+    ElMessage.error((err as Error).message)
+  } finally {
+    addingOutputDir.value = false
+  }
+}
+
+async function removeOutputDirByPath(dir: string) {
+  try {
+    novelConfig.value = await removeNovelOutputDir(dir)
+    if (outputDirInput.value === dir) outputDirInput.value = ''
+    ElMessage.success('输出目录已移除')
+  } catch (err) {
+    ElMessage.error((err as Error).message)
+  }
+}
+
 async function loadJobs(silent = false) {
   try {
-    jobs.value = await listJobs(bookId)
+    const previous = new Map(jobs.value.map((job) => [job.id, job.status]))
+    const next = await listJobs(bookId)
+    // A finished job may have remembered a typed custom output directory.
+    const newlyCompleted = next.some(
+      (job) => job.status === 'completed' && previous.has(job.id) && previous.get(job.id) !== 'completed'
+    )
+    jobs.value = next
+    if (newlyCompleted) void loadConfig()
   } catch (err) {
     if (!silent) ElMessage.error((err as Error).message)
   }
@@ -773,6 +872,47 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+.output-dir-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.output-dir-select {
+  flex: 1;
+  min-width: 0;
+}
+.output-dir-list {
+  margin: 14px 0;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.output-dir-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.output-dir-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+}
+.output-dir-empty {
+  padding: 16px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ev-text-muted, #9ca3af);
+}
+.output-dir-add {
+  display: flex;
+  gap: 8px;
 }
 .convert-actions {
   display: flex;

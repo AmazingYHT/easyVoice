@@ -1,8 +1,9 @@
 import { Router } from 'express'
 import {
   addLibrarySourceHandler,
+  addOutputDirHandler,
   cancelJobHandler,
-  clearExcludedHandler,
+  clearBooksHandler,
   clearFinishedJobsHandler,
   createBookHandler,
   createJobHandler,
@@ -16,8 +17,11 @@ import {
   getNovelConfigHandler,
   listBooksHandler,
   listChannels,
+  listExcludedHandler,
   listJobsHandler,
   removeLibrarySourceHandler,
+  removeOutputDirHandler,
+  restoreExcludedHandler,
   scanLibraryHandler,
   streamOutputHandler,
 } from '../controllers/novel.controller'
@@ -25,16 +29,20 @@ import {
 const router = Router()
 
 router.get('/config', getNovelConfigHandler)
+router.post('/output-dirs', addOutputDirHandler)
+router.delete('/output-dirs', removeOutputDirHandler)
 router.get('/channels', listChannels)
 
 router.get('/library', getLibraryHandler)
 router.post('/library/sources', addLibrarySourceHandler)
 router.delete('/library/sources', removeLibrarySourceHandler)
 router.post('/library/scan', scanLibraryHandler)
-router.post('/library/excluded/clear', clearExcludedHandler)
+router.get('/library/excluded', listExcludedHandler)
+router.post('/library/excluded/restore', restoreExcludedHandler)
 
 router.get('/books', listBooksHandler)
 router.post('/books', createBookHandler)
+router.post('/books/clear', clearBooksHandler)
 router.get('/books/:id', getBookHandler)
 router.delete('/books/:id', deleteBookHandler)
 router.get('/books/:id/chapters/:index', getChapterHandler)

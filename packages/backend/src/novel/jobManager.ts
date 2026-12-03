@@ -4,7 +4,8 @@ import crypto from 'crypto'
 import { AUDIO_DIR } from '../config'
 import { logger } from '../utils/logger'
 import { initNovelStorage, NOVEL_JOBS_DIR } from './storage'
-import { NovelJobCancelled, resolveJobOutputDir, runNovelJob } from './processor'
+import { NovelJobCancelled, resolveJobOutputDir, resolveOutputBase, runNovelJob } from './processor'
+import { rememberOutputDir } from './outputDirs'
 import type { BookDetail, ConvertOptions, NovelJob } from './types'
 
 function nowIso(): string {
@@ -85,6 +86,7 @@ class NovelJobManager {
       volume: options.volume,
       outputs: [],
       outputDir: resolveJobOutputDir(book.title, createdAt, options.outputDir, id),
+      outputBase: options.outputDir ? resolveOutputBase(options.outputDir) : undefined,
     }
     this.jobs.set(job.id, job)
     await this.save(job)
@@ -123,9 +125,16 @@ class NovelJobManager {
   }
 
   async removeForBook(bookId: string): Promise<void> {
+    await this.removeForBooks([bookId])
+  }
+
+  /** Removes every job (with its outputs) for the given books in one pass. */
+  async removeForBooks(bookIds: string[]): Promise<void> {
     await this.init()
+    const ids = new Set(bookIds.filter((id) => /^[A-Za-z0-9_-]+$/.test(id)))
+    if (!ids.size) return
     for (const job of [...this.jobs.values()]) {
-      if (job.bookId !== bookId) continue
+      if (!ids.has(job.bookId)) continue
       if (job.status === 'running') this.cancelFlags.add(job.id)
       this.jobs.delete(job.id)
       this.queue = this.queue.filter((id) => id !== job.id)
@@ -135,9 +144,11 @@ class NovelJobManager {
       }
     }
     // Jobs created before output folders moved out of the audio dir.
-    await fs
-      .rm(path.join(AUDIO_DIR, 'novel', bookId), { recursive: true, force: true })
-      .catch(() => undefined)
+    await Promise.all(
+      [...ids].map((bookId) =>
+        fs.rm(path.join(AUDIO_DIR, 'novel', bookId), { recursive: true, force: true }).catch(() => undefined)
+      )
+    )
   }
 
   /** Deletes a finished job record. Generated audio files stay in the output directory. */
@@ -196,6 +207,9 @@ class NovelJobManager {
           job.outputs = await runNovelJob(job, hooks)
           job.status = this.cancelFlags.has(job.id) ? 'cancelled' : 'completed'
           job.progress = job.status === 'completed' ? 100 : job.progress
+          if (job.status === 'completed' && job.outputBase) {
+            await rememberOutputDir(job.outputBase).catch(() => undefined)
+          }
         } catch (err) {
           if (err instanceof NovelJobCancelled || this.cancelFlags.has(job.id)) {
             job.status = 'cancelled'

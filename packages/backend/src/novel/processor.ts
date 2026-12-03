@@ -60,6 +60,13 @@ function safeFileBase(name: string): string {
     .slice(0, 80)
 }
 
+/** Absolute base folder for a job; empty or relative custom bases resolve against the project root. */
+export function resolveOutputBase(customBase?: string): string {
+  const raw = (customBase || '').trim()
+  if (!raw) return NOVEL_OUTPUT_DIR
+  return path.isAbsolute(raw) ? path.resolve(raw) : path.join(APP_ROOT, raw)
+}
+
 /**
  * Default layout: <base>/<book title>/<generation time>_<job suffix>/.
  * Files are named after the chapter ("第0001章 朝气蓬勃.mp3"), or as a range
@@ -72,12 +79,7 @@ export function resolveJobOutputDir(
   customBase?: string,
   jobId?: string
 ): string {
-  const rawBase = (customBase || '').trim()
-  const base = !rawBase
-    ? NOVEL_OUTPUT_DIR
-    : path.isAbsolute(rawBase)
-      ? rawBase
-      : path.join(APP_ROOT, rawBase)
+  const base = resolveOutputBase(customBase)
   const date = new Date(createdAt)
   const pad = (value: number) => String(value).padStart(2, '0')
   const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(

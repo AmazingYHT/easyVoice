@@ -2,6 +2,9 @@ export type NovelChannel = string
 
 export type BookSource = 'upload' | 'scan'
 
+/** Content format of the book (archive-inner books report the inner txt/epub). */
+export type BookFormat = 'txt' | 'epub' | 'pdf' | 'mobi' | 'zip' | 'rar'
+
 export interface ChapterMeta {
   /** 0-based index inside the book */
   index: number
@@ -18,13 +21,20 @@ export interface BookSummary {
   author?: string
   /** scan = discovered under a library directory, upload = imported via browser */
   source: BookSource
-  /** absolute path of the original .txt, scan books only */
+  /** absolute path of the original .txt/.epub, scan books only */
   filePath?: string
   /** display path relative to the scanned root, scan books only */
   relPath?: string
+  /** absolute path of the .zip/.rar that holds this book, archive books only */
+  archivePath?: string
+  /** entry name inside the archive, archive books only */
+  archiveEntry?: string
+  format: BookFormat
   fileSize: number
   charCount: number
   chapterCount: number
+  /** parser revision that produced title/chapters; older records are re-analysed on scan */
+  analysisVersion?: number
   addedAt: string
   /** file mtime for scan books, import time for uploads */
   updatedAt: string
@@ -45,6 +55,15 @@ export interface LibraryInfo {
   defaultDir: string
   sources: LibrarySource[]
   excludedCount: number
+}
+
+/** A scan file hidden from the shelf that can be restored on demand. */
+export interface ExcludedBook {
+  path: string
+  title: string
+  author?: string
+  /** false = the source file no longer exists; restoring it will not bring the book back */
+  exists: boolean
 }
 
 export interface ScanResult {
@@ -126,6 +145,8 @@ export interface NovelJob {
   outputs: NovelOutput[]
   /** absolute folder that holds this job's MP3s */
   outputDir?: string
+  /** custom base the user picked or typed; remembered after the job succeeds */
+  outputBase?: string
   current?: string
   error?: string
 }

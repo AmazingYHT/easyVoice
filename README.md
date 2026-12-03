@@ -49,7 +49,7 @@
 - **渠道管理** 🔌  
   内置 EasyVoice（Edge TTS）、小米 MiMo 与 Google Cloud TTS，也可添加 OpenAI 兼容渠道；API Key 在服务端加密保存。  
 - **小说转有声** 📚  
-  扫描/导入本地 `.txt` 小说，选择章节生成 MP3，支持后台任务、实时进度与试听下载。  
+  扫描/导入本地 `.txt` / `.epub` / `.pdf` / `.mobi` 小说与 `.zip` / `.rar` 压缩包（包内每个小说文件单独成书），选择章节生成 MP3，支持后台任务、实时进度与试听下载。  
 
 ## Screenshots📸
 
@@ -82,6 +82,28 @@ docker compose up -d
 
 该方式使用 [docker-compose.yml](./docker-compose.yml)，会拉取 `cosincox/easyvoice:latest`（配置了 `pull_policy: always`，每次启动都会检查远端最新镜像）。
 
+#### 小说书库挂载（可挂多个目录）
+
+两个 compose 文件里书库挂载默认是注释示例，按需启用；下面两种方式可以混用：
+
+- 方式 A（推荐，零配置）：挂进默认书库的子目录，扫描默认书库即可（默认目录会递归扫描子目录）：
+
+  ```yaml
+  volumes:
+    - D:/Books:/app/novel-data/library/books
+    - /mnt/nas/novels:/app/novel-data/library/nas
+  ```
+
+- 方式 B：挂到任意容器路径，然后在页面「扫描本地书籍」里逐个添加这些路径（如 `/books`、`/books2`）：
+
+  ```yaml
+  volumes:
+    - ./books:/books
+    - ./books2:/books2
+  ```
+
+- 多目录部署时保持默认即可，**不要**设置 `NOVEL_LIBRARY_DIR`——它只会替换默认目录，不会让多个挂载点自动生效
+
 #### 方式二：在 Linux 机器上本地构建镜像
 
 需要 Docker（含 BuildKit）+ Compose v2；镜像内已安装 ffmpeg，宿主机无需额外准备：
@@ -101,6 +123,16 @@ docker compose -f docker-compose.build.yml up -d --build
   ```
 
   直接用 `docker build` 时传 `--build-arg NPM_REGISTRY=...`；服务器需要走代理时，请为 Docker daemon 配置代理，或传 `--build-arg HTTPS_PROXY=...`。
+- 如果你不使用本仓库的 `docker-compose.build.yml`，而是自己写 compose 引用本地构建的镜像，必须关掉拉取策略，否则会报 `pull access denied for easyvoice`：
+
+  ```yaml
+  services:
+    easyvoice:
+      image: easyvoice:latest
+      pull_policy: never   # 或不写这一行；本地镜像不要用 always
+  ```
+
+  `pull_policy: always` 只适用于远端镜像 `cosincox/easyvoice:latest`。用面板（如 1Panel、Portainer、宝塔）部署时，同样要关闭「总是拉取镜像 / Always pull image」。
 - 两个 compose 文件使用同一个容器名 `easyvoice`，切换方式时容器会被自动重建，**请勿同时启动**；数据卷不变，切换不会丢失渠道配置。
 - 只装了独立 `docker-compose` 命令的机器，把上面的 `docker compose` 换成 `docker-compose` 即可。
 
@@ -256,13 +288,15 @@ curl -X POST http://localhost:3000/api/v1/tts/generateJson \
 
 ### 小说转有声
 
-1. 将 `.txt` 小说放进扫描目录（`NOVEL_LIBRARY_DIR`，默认 `novel-data/library`），或在页面中导入
+1. 将 `.txt` / `.epub` / `.pdf` / `.mobi` 小说或 `.zip` / `.rar` 压缩包放进扫描目录（`NOVEL_LIBRARY_DIR`，默认 `novel-data/library`），或在页面中导入；压缩包内的每个小说文件会单独成为一本书（扫描版 PDF 与 HUFF/CDIC 压缩的 MOBI 暂不支持）
+   - 书库支持**多个扫描目录**：在「扫描本地书籍 → 书库目录」里可以添加/移除多个路径（保存在 `novel-data/library.json`）。Docker 部署时，推荐把宿主机目录挂到默认书库的子目录，扫描默认目录即可（如 `-v D:/Books:/app/novel-data/library/books`）；也可以挂到任意容器路径后在页面中逐个添加（如 `-v D:/Novels:/novels` 后添加 `/novels`）
 2. 打开「小说转有声」→ 书架 → 选择书名，勾选要生成的章节
 3. 选择渠道与音色，设置每 N 章合成一个文件，点击「生成 MP3」
 4. 任务在后台执行（可离开页面），进度按章节与分段实时更新；完成后可试听、下载，文件保存到 `NOVEL_OUTPUT_DIR`
 
 - 内置 EasyVoice 渠道按段落智能分角，支持多音色与停顿标记；自定义渠道按文本长度自动分块合成
 - 生成记录可以清理，已生成的音频文件会保留在输出目录中
+- 输出目录支持多个：默认目录固定不可移除，生成前可在下拉框切换；也可以直接在输入框里手填路径（绝对路径，或相对项目根目录），任务**成功生成后会自动记住**该目录并出现在「管理」列表中。点「管理」可添加/移除目录（添加时目录必须已在服务器上存在，Docker 部署需先把宿主机目录挂载进容器，再添加容器内路径），列表保存在 `novel-data/output-dirs.json`
 
 ### 接入其他 TTS 服务（渠道管理）
 
@@ -330,14 +364,14 @@ pnpm dev
 | `TASK_TTL_MS`      | `3600000`                     | `/create` 任务完成后可查询的保留时长（毫秒） |
 | `ALLOW_PRIVATE_OPENAI_URL` | `false`               | 是否允许**用户在网页/API 中填写**的 OpenAI API 地址指向本机/内网（如 `http://127.0.0.1:11434/v1`、`192.168.x.x`）。仅在自托管、服务不对公网开放时设为 `true` |
 | `CHANNELS_SECRET`  | -                             | 渠道 API Key 的服务端加密密钥（推荐必配，可用 `openssl rand -hex 32` 生成）。多实例部署必须保持一致；未配置时回退到自动生成的 `data/channels.key` |
-| `NOVEL_LIBRARY_DIR`| `<项目>/novel-data/library`   | 小说扫描目录，存放 `.txt` 小说 |
-| `NOVEL_OUTPUT_DIR` | `<项目>/novel-output`         | 小说有声输出目录，可填绝对路径或相对项目根目录的路径 |
+| `NOVEL_LIBRARY_DIR`| `<项目>/novel-data/library`   | 默认小说扫描目录（递归扫描子目录），存放 `.txt` / `.epub` / `.pdf` / `.mobi` 小说及 `.zip` / `.rar` 压缩包；额外目录可在页面「扫描本地书籍」中再添加多个。多目录部署时保持默认即可，把它指向某个挂载点只会**替换默认目录**，不会让多个挂载点自动生效 |
+| `NOVEL_OUTPUT_DIR` | `<项目>/novel-output`         | 小说有声**默认**输出目录，可填绝对路径或相对项目根目录的路径；额外输出目录在页面生成选项的「管理」里添加（保存在 `novel-data/output-dirs.json`），Docker 部署需先把目录挂载进容器再添加容器内路径 |
 
 - **AI 推荐**：同时配置了 `OPENAI_BASE_URL`、`OPENAI_API_KEY`、`MODEL_NAME` 后，网页的「AI 推荐」里会显示「服务器已配置 AI：模型 · 域名」，Key 留空就能直接用（Key 不会下发到浏览器）。服务端 Key 只会发给 `OPENAI_BASE_URL`；用户自己填了别的 API 地址时，必须同时填自己的 Key。
 - **API 地址安全（SSRF 防护）**：用户自己填写的 `openaiBaseUrl` 只能是 http/https 公网地址；指向本机、内网、链路本地、云厂商元数据（如 `169.254.169.254`）等地址会被拒绝（HTTP 400），服务端会先解析域名校验 IP，并把连接固定到校验过的 IP（防 DNS rebinding），且不跟随重定向。服务器自己配置的 `OPENAI_BASE_URL` 不受此限制，本地大模型直接写在 `OPENAI_BASE_URL` 里即可；若确实需要让用户填写内网地址，设置 `ALLOW_PRIVATE_OPENAI_URL=true`（元数据等保留地址仍会被拦截）。
 - **渠道加密密钥**：配置 `CHANNELS_SECRET` 后，服务启动时会自动把已用 `data/channels.key` 加密的 Key 重新加密，并删除旧密钥文件。更换 `CHANNELS_SECRET` 会导致已保存的 Key 无法解密，需要重新填写。
 - **配置文件**：可在 `.env` 或 `packages/backend/.env` 中设置，优先级为 `packages/backend/.env > .env`。  
-- **Docker 配置**：通过 `-e` 参数传入环境变量，如上文示例。
+- **Docker 配置**：通过 `-e` 参数传入环境变量，如上文示例；两个 compose 文件已把 `CHANNELS_SECRET`、`NOVEL_LIBRARY_DIR`、`NOVEL_OUTPUT_DIR` 从 `.env` 转发进容器，留空则使用容器内默认值。
 
 ## FAQ
 
@@ -354,10 +388,13 @@ pnpm dev
 - A: 存在服务端的 `data/channels.json`（AES-256-GCM 加密，密钥为环境变量 `CHANNELS_SECRET`）。Docker 部署务必挂载 `/app/data`，并保证 `CHANNELS_SECRET` 不变；迁移时只需带走 `data/channels.json` 和同一个 `CHANNELS_SECRET`。
 
 - **Q: 小说转有声的音频文件在哪里？**
-- A: 默认在 `NOVEL_OUTPUT_DIR`（`<项目>/novel-output/<书名>/<生成时间>_<任务尾号>/`），Docker 下对应挂载的 `/app/novel-output`。生成记录保存在 `novel-data`，清理记录不会删除已生成的音频文件。
+- A: 默认在 `NOVEL_OUTPUT_DIR`（`<项目>/novel-output/<书名>/<生成时间>_<任务尾号>/`），Docker 下对应挂载的 `/app/novel-output`。生成前也可以在生成选项里切换到「管理」中添加的额外输出目录。生成记录保存在 `novel-data`，清理记录不会删除已生成的音频文件。
 
 - **Q: 本地构建镜像时卡在 `Corepack is about to download ... pnpm`，报 `ETIMEDOUT` / `fetch failed`？**
 - A: 容器内访问 `registry.npmjs.org` 失败。使用 [docker-compose.build.yml](./docker-compose.build.yml) 构建时默认已切换到 npmmirror；如果直接用 `docker build` 或需要其他源，加 `--build-arg NPM_REGISTRY=<你的 npm 源>`。完全无法出网时，请配置内网 npm 镜像或为 Docker 构建配置代理。
+
+- **Q: 本地已经构建/导入了 `easyvoice:latest`，启动仍报 `pull access denied for easyvoice, repository does not exist or may require 'docker login'`？**
+- A: compose 里的 `pull_policy: always` 会**无视本地镜像**，每次启动都去 Docker Hub 拉 `easyvoice`，而这个仓库不存在，所以本地有没有镜像都一样报错。把 `pull_policy` 改成 `never`（或删除这一行），再 `docker compose up -d` 即可；用面板部署的，关闭「总是拉取镜像 / Always pull image」。如果改用远端镜像，`image` 应为 `cosincox/easyvoice:latest`。本仓库的 `docker-compose.build.yml` 已内置 `pull_policy: build`，不会有这个问题。
 
 ## Tips
 
