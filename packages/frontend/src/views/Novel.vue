@@ -72,7 +72,7 @@
       </template>
     </nav>
 
-    <div v-loading="booksLoading || clearing" :class="viewMode === 'grid' ? 'shelf' : 'shelf-list'">
+    <div v-loading="booksLoading || clearing" :class="viewMode === 'grid' ? 'shelf-grid' : 'shelf-list'">
       <div v-if="viewEmpty" class="empty">
         <p>{{ emptyText }}</p>
         <el-button v-if="!totalAll" type="primary" plain @click="openScanDialog">扫描本地书籍</el-button>
@@ -205,7 +205,7 @@
           <span class="col-name">
             <el-icon class="row-icon book"><Document /></el-icon>
             <span class="row-title" :title="book.title">{{ book.title }}</span>
-            <el-tag v-if="searchActive && book.shelfName" size="small" class="row-tag shelf">{{ book.shelfName }}</el-tag>
+            <el-tag v-if="searchActive && book.shelfName" size="small" class="row-tag shelf-tag">{{ book.shelfName }}</el-tag>
             <el-tag v-else-if="book.source !== 'scan'" size="small" class="row-tag">导入</el-tag>
           </span>
           <span class="col-author" :title="book.author || ''">{{ book.author || '—' }}</span>
@@ -1148,7 +1148,7 @@ onBeforeUnmount(() => {
 .crumb-sep {
   color: var(--ev-text-muted, #c0c4cc);
 }
-.shelf {
+.shelf-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
   gap: 22px 18px;
@@ -1586,7 +1586,7 @@ onBeforeUnmount(() => {
   .novel-page {
     padding-top: 16px;
   }
-  .shelf {
+  .shelf-grid {
     grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
     gap: 16px 12px;
   }
