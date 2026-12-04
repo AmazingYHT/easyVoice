@@ -3,7 +3,7 @@ export type NovelChannel = string
 export type BookSource = 'upload' | 'scan'
 
 /** Content format of the book (archive-inner books report the inner txt/epub). */
-export type BookFormat = 'txt' | 'epub' | 'pdf' | 'mobi' | 'zip' | 'rar'
+export type BookFormat = 'txt' | 'epub' | 'pdf' | 'mobi' | 'docx' | 'doc' | 'chm' | 'zip' | 'rar'
 
 export interface ChapterMeta {
   /** 0-based index inside the book */

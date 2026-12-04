@@ -181,7 +181,7 @@ async function importArchiveBooks(
   }
   const reader = await openArchive(buffer, kind)
   const novels = await reader.list()
-  if (!novels.length) return fail(res, '压缩包中没有 txt / epub / pdf / mobi 小说')
+  if (!novels.length) return fail(res, '压缩包中没有 txt / epub / pdf / mobi / docx / doc / chm 小说')
 
   const created: Omit<BookSummary, 'chapters'>[] = []
   for (const novel of novels.slice(0, MAX_ARCHIVE_BOOKS)) {

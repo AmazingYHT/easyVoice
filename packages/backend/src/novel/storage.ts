@@ -7,6 +7,8 @@ import { archiveKindOf, readArchiveNovel } from './archive'
 import { extractEpubText } from './epub'
 import { extractMobiText } from './mobi'
 import { extractPdfText } from './pdf'
+import { extractWordText, looksLikeWordFile } from './word'
+import { extractChmText, looksLikeChmFile } from './chm'
 import type { BookDetail, BookFormat, BookSummary, ChapterMeta } from './types'
 
 export const NOVEL_BOOKS_DIR = path.join(NOVEL_DIR, 'books')
@@ -14,7 +16,7 @@ export const NOVEL_JOBS_DIR = path.join(NOVEL_DIR, 'jobs')
 const BOOKS_INDEX = path.join(NOVEL_DIR, 'books.json')
 
 /** Bump when title/chapter extraction changes; a scan re-analyses older records. */
-export const ANALYSIS_VERSION = 3
+export const ANALYSIS_VERSION = 4
 
 /** Serialize index mutations so a scan and an import cannot drop each other. */
 let indexLock: Promise<unknown> = Promise.resolve()
@@ -126,7 +128,7 @@ function guessAuthor(text: string): string | undefined {
 
 /** Handles `《书名》…`, `书名（作者）` and `作者：X` filename styles. */
 export function parseFileName(fileName: string): { title: string; author?: string } {
-  const base = fileName.replace(/\.(txt|epub|pdf|mobi)$/i, '').trim()
+  const base = fileName.replace(/\.(txt|epub|pdf|mobi|docx|doc|chm)$/i, '').trim()
   const bookMark = base.match(/《([^》]{1,80})》/)
   const authorMark = base.match(/作\s*者\s*[:：]\s*([^\s（()]{1,20})/)
   let title = bookMark ? bookMark[1].trim() : base
@@ -153,7 +155,7 @@ export function isEpubPath(filePath: string): boolean {
   return /\.epub$/i.test(filePath)
 }
 
-export type SourceFormat = 'txt' | 'epub' | 'pdf' | 'mobi'
+export type SourceFormat = 'txt' | 'epub' | 'pdf' | 'mobi' | 'docx' | 'doc' | 'chm'
 
 /** Content format of a book file (archives are containers, not book formats). */
 export function formatOfName(fileName: string): SourceFormat {
@@ -161,6 +163,9 @@ export function formatOfName(fileName: string): SourceFormat {
   if (ext === '.epub') return 'epub'
   if (ext === '.pdf') return 'pdf'
   if (ext === '.mobi') return 'mobi'
+  if (ext === '.docx') return 'docx'
+  if (ext === '.doc') return 'doc'
+  if (ext === '.chm') return 'chm'
   return 'txt'
 }
 
@@ -181,6 +186,16 @@ export async function extractBookText(buffer: Buffer, fileName: string): Promise
       return extractPdfText(buffer)
     case 'mobi':
       return extractMobiText(buffer)
+    case 'docx':
+    case 'doc':
+      // Chinese novel sites often ship plain text or HTML renamed to .doc; only real
+      // Word binaries (OLE2 or zip) go through the Word parser.
+      if (!looksLikeWordFile(buffer)) return { text: decodeTextBuffer(buffer) }
+      return extractWordText(buffer)
+    case 'chm':
+      // Fake .chm files are plain text; only real ITSF containers go to the CHM reader.
+      if (!looksLikeChmFile(buffer)) return { text: decodeTextBuffer(buffer) }
+      return extractChmText(buffer)
     default:
       return { text: decodeTextBuffer(buffer) }
   }
@@ -225,6 +240,9 @@ function normalizeFormat(raw: Partial<BookSummary>): BookFormat {
     value === 'epub' ||
     value === 'pdf' ||
     value === 'mobi' ||
+    value === 'docx' ||
+    value === 'doc' ||
+    value === 'chm' ||
     value === 'zip' ||
     value === 'rar'
   ) {
@@ -234,6 +252,9 @@ function normalizeFormat(raw: Partial<BookSummary>): BookFormat {
   if (/\.epub$/i.test(name)) return 'epub'
   if (/\.pdf$/i.test(name)) return 'pdf'
   if (/\.mobi$/i.test(name)) return 'mobi'
+  if (/\.docx$/i.test(name)) return 'docx'
+  if (/\.doc$/i.test(name)) return 'doc'
+  if (/\.chm$/i.test(name)) return 'chm'
   if (/\.zip$/i.test(name)) return 'zip'
   if (/\.rar$/i.test(name)) return 'rar'
   return 'txt'

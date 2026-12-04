@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <h1>小说书架</h1>
-        <p>扫描服务器上的小说目录，或用浏览器导入 txt / epub / pdf / mobi / zip / rar；点开书籍即可阅读并转成有声</p>
+        <p>扫描服务器上的小说目录，或用浏览器导入 txt / epub / pdf / mobi / docx / doc / chm / zip / rar；点开书籍即可阅读并转成有声</p>
       </div>
       <div class="head-actions">
         <el-button type="primary" @click="openScanDialog">扫描本地书籍</el-button>
@@ -11,10 +11,10 @@
           ref="uploadRef"
           :auto-upload="false"
           :show-file-list="false"
-          accept=".txt,.epub,.pdf,.mobi,.zip,.rar"
+          accept=".txt,.epub,.pdf,.mobi,.docx,.doc,.chm,.zip,.rar"
           :on-change="handleFile"
         >
-          <el-button>上传 txt / epub / pdf / mobi / 压缩包</el-button>
+          <el-button>上传 txt / epub / pdf / mobi / Word / CHM / 压缩包</el-button>
         </el-upload>
         <el-button @click="openPaste">粘贴文本</el-button>
       </div>
@@ -268,7 +268,7 @@
         type="info"
         :closable="false"
         show-icon
-        title="扫描服务器本机目录里的 .txt / .epub / .pdf / .mobi 小说和 .zip / .rar 压缩包（含子目录，压缩包内的每个小说文件单独入库）。大库首次扫描在后台进行，可以关闭窗口或刷新页面，进度会继续显示。Docker 部署需先把宿主机目录挂载进容器，再填写容器内路径。"
+        title="扫描服务器本机目录里的 .txt / .epub / .pdf / .mobi / .docx / .doc / .chm 小说和 .zip / .rar 压缩包（含子目录，压缩包内的每个小说文件单独入库）。大库首次扫描在后台进行，可以关闭窗口或刷新页面，进度会继续显示。Docker 部署需先把宿主机目录挂载进容器，再填写容器内路径。"
       />
 
       <div v-if="isScanning" class="scan-progress">
@@ -1072,7 +1072,7 @@ async function handleFile(uploadFile: UploadFile) {
   const raw = uploadFile.raw
   if (!raw) return
   try {
-    if (/\.(epub|pdf|mobi|zip|rar)$/i.test(raw.name)) {
+    if (/\.(epub|pdf|mobi|docx|doc|chm|zip|rar)$/i.test(raw.name)) {
       afterImport(await createBookFromFile(raw.name, toBase64(await raw.arrayBuffer())))
     } else {
       const text = await readTextFile(raw)

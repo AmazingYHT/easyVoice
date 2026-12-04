@@ -9,7 +9,7 @@ const api = axios.create({ baseURL, timeout: 120000 })
 export type NovelChannelKey = string
 export type NovelJobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
 export type BookSource = 'upload' | 'scan'
-export type BookFormat = 'txt' | 'epub' | 'pdf' | 'mobi' | 'zip' | 'rar'
+export type BookFormat = 'txt' | 'epub' | 'pdf' | 'mobi' | 'docx' | 'doc' | 'chm' | 'zip' | 'rar'
 
 export interface ChapterMeta {
   index: number

@@ -239,7 +239,7 @@ function chapterCountOf(text: string): number {
   return splitChapters(cleanNovelText(text)).length
 }
 
-const CHAPTER_TITLE = /^\s*(第\s*[零一二三四五六七八九十百千万0-9]+\s*[章回卷节集部篇]|卷\s*[零一二三四五六七八九十百千万0-9]|Chapter\s+\d+|序言|前言|引言|楔子|尾声|后记|番外|目录|正文)/i
+export const CHAPTER_TITLE = /^\s*(第\s*[零一二三四五六七八九十百千万0-9]+\s*[章回卷节集部篇]|卷\s*[零一二三四五六七八九十百千万0-9]|Chapter\s+\d+|序言|前言|引言|楔子|尾声|后记|番外|目录|正文)/i
 
 /** Extract readable plain text from an EPUB buffer, following the OPF spine order. */
 export function extractEpubText(buffer: Buffer): EpubContent {

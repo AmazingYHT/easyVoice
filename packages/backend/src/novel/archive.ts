@@ -10,11 +10,11 @@ export type ArchiveKind = 'zip' | 'rar'
 export interface ArchiveNovel {
   /** POSIX path of the novel inside the archive */
   entry: string
-  format: Extract<BookFormat, 'txt' | 'epub' | 'pdf' | 'mobi'>
+  format: Extract<BookFormat, 'txt' | 'epub' | 'pdf' | 'mobi' | 'docx' | 'doc' | 'chm'>
   size: number
 }
 
-const NOVEL_ENTRY = /\.(txt|epub|pdf|mobi)$/i
+const NOVEL_ENTRY = /\.(txt|epub|pdf|mobi|docx|doc|chm)$/i
 const MAX_INNER_SIZE = 50 * 1024 * 1024
 const MAX_NOVELS = 1000
 
@@ -23,6 +23,9 @@ function entryFormat(name: string): ArchiveNovel['format'] {
   if (ext === '.epub') return 'epub'
   if (ext === '.pdf') return 'pdf'
   if (ext === '.mobi') return 'mobi'
+  if (ext === '.docx') return 'docx'
+  if (ext === '.doc') return 'doc'
+  if (ext === '.chm') return 'chm'
   return 'txt'
 }
 

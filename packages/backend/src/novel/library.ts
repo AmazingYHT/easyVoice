@@ -296,7 +296,7 @@ async function walkBookFiles(root: string, out: string[], hooks: WalkHooks = {},
       // Never ingest the app's own data dirs (the default library is the exception).
       if (isInside(abs, NOVEL_DIR) && !isInside(abs, NOVEL_LIBRARY_DIR)) continue
       await walkBookFiles(abs, out, hooks, depth + 1)
-    } else if (entry.isFile() && /\.(txt|epub|pdf|mobi|zip|rar)$/i.test(entry.name)) {
+    } else if (entry.isFile() && /\.(txt|epub|pdf|mobi|docx|doc|chm|zip|rar)$/i.test(entry.name)) {
       out.push(abs)
       hooks.onFound?.(out.length)
     }
@@ -389,7 +389,7 @@ export async function scanLibrary(options: ScanOptions | string = {}): Promise<S
     id: string
     filePath: string
     archiveEntry?: string
-    format: Extract<BookFormat, 'txt' | 'epub' | 'pdf' | 'mobi'>
+    format: Extract<BookFormat, 'txt' | 'epub' | 'pdf' | 'mobi' | 'docx' | 'doc' | 'chm'>
     size: number
     mtime: string
     relPath: string
