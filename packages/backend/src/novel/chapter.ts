@@ -38,8 +38,10 @@ export function detectChapterPattern(content: string): { source: string; count: 
 
 /** Remove decorative separators and collapse blank runs; no semantic rewriting. */
 export function cleanNovelText(raw: string, customChars: string[] = []): string {
-  let content = raw.replace(/\r\n?/g, '\n')
-  content = content.replace(/={10,}/g, '').replace(/-{10,}/g, '').replace(/[-=]{10,}/g, '')
+  // One pass for line endings and separator runs: each full-string replace allocates
+  // another copy of the whole novel, so splitting these into three passes tripled
+  // the transient memory during scans of large books.
+  let content = raw.replace(/\r\n?|[-=]{10,}/g, (match) => (match[0] === '\r' ? '\n' : ''))
   for (const char of customChars) {
     if (char) content = content.split(char).join('')
   }

@@ -235,8 +235,10 @@ export interface ShelfFolder {
 
 export interface ShelfPage {
   items: BookSummary[]
-  /** books directly inside the current folder, or all matches while searching */
+  /** folders + books in the current view (the pagination total) */
   total: number
+  /** books inside the current view (a folder counts every book below it) */
+  scopeBooks: number
   folders: ShelfFolder[]
   totalAll: number
 }

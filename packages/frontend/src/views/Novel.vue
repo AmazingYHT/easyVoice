@@ -118,7 +118,6 @@
         :page-sizes="[48, 96, 192]"
         layout="total, sizes, prev, pager, next"
         background
-        hide-on-single-page
       />
     </div>
 
@@ -306,6 +305,7 @@ const uploadRef = ref<UploadInstance>()
 const pageBooks = ref<BookSummary[]>([])
 const folders = ref<ShelfFolder[]>([])
 const totalBooks = ref(0)
+const scopeBooks = ref(0)
 const totalAll = ref(0)
 const booksLoading = ref(false)
 const clearing = ref(false)
@@ -400,9 +400,7 @@ watch(
 )
 
 const countHint = computed(() =>
-  searchActive.value
-    ? `找到 ${totalBooks.value} 本`
-    : `共 ${totalBooks.value + folders.value.reduce((sum, folder) => sum + folder.count, 0)} 本`
+  searchActive.value ? `找到 ${totalBooks.value} 本` : `共 ${scopeBooks.value} 本`
 )
 
 const emptyText = computed(() => {
@@ -444,6 +442,7 @@ async function loadBooks() {
     pageBooks.value = page.items
     folders.value = page.folders
     totalBooks.value = page.total
+    scopeBooks.value = page.scopeBooks
     totalAll.value = page.totalAll
   } catch (err) {
     if (token === loadToken) ElMessage.error((err as Error).message)
@@ -699,6 +698,7 @@ async function clearAllBooks() {
     pageBooks.value = []
     folders.value = []
     totalBooks.value = 0
+    scopeBooks.value = 0
     totalAll.value = 0
     folderPath.value = []
     keyword.value = ''

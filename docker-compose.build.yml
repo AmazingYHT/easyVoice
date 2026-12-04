@@ -14,6 +14,9 @@ services:
     pull_policy: build
     restart: unless-stopped
     container_name: easyvoice
+    # 容器内存硬上限：扫描/解析异常大文件时防止把宿主机内存耗尽；超出会被 OOM 杀掉，
+    # 随后由 restart 策略拉起。内存紧张的机器可改小（如 1g），大 PDF 解析报 OOM 时调大。
+    mem_limit: 2g
     ports:
       - "9549:3000"
     environment:

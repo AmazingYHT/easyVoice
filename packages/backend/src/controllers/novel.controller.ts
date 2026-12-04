@@ -3,7 +3,7 @@ import path from 'path'
 import fs from 'fs/promises'
 import { AUDIO_DIR } from '../config'
 import { getChannel, isNovelChannel, listNovelChannels } from '../novel/channels'
-import { archiveKindOf, listArchiveNovels, looksLikeArchive, readArchiveNovel } from '../novel/archive'
+import { archiveKindOf, looksLikeArchive, openArchive } from '../novel/archive'
 import {
   clearBooks,
   createBook,
@@ -178,13 +178,14 @@ async function importArchiveBooks(
   if (!looksLikeArchive(buffer, kind)) {
     return fail(res, kind === 'zip' ? '不是有效的 ZIP 文件' : '不是有效的 RAR 文件')
   }
-  const novels = await listArchiveNovels(buffer, kind)
+  const reader = await openArchive(buffer, kind)
+  const novels = await reader.list()
   if (!novels.length) return fail(res, '压缩包中没有 txt / epub / pdf / mobi 小说')
 
   const created: Omit<BookSummary, 'chapters'>[] = []
   for (const novel of novels.slice(0, MAX_ARCHIVE_BOOKS)) {
     try {
-      const entry = await readArchiveNovel(buffer, kind, novel.entry)
+      const entry = await reader.read(novel.entry)
       const extracted = await extractBookText(entry, novel.entry)
       if (!extracted.text.trim() || extracted.text.length > MAX_IMPORT_CHARS) continue
       const title =

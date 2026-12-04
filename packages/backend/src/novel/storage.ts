@@ -53,25 +53,32 @@ export function decodeTextBuffer(buffer: Buffer): string {
   const utf8 = tryDecode(buffer, 'utf-8')
   if (utf8 !== null) return utf8
 
-  // No BOM and not valid UTF-8: try each likely encoding and keep the most readable text.
-  // (GB18030 accepts almost any byte pair, so UTF-16 input would otherwise turn into
-  // NUL-riddled mojibake and the chapter splitter would see a single "全文" chapter.)
-  const candidates: string[] = []
-  for (const encoding of ['gb18030', 'utf-16le', 'utf-16be'] as const) {
-    if (encoding !== 'gb18030' && buffer.length % 2 !== 0) continue
-    candidates.push(new TextDecoder(encoding).decode(buffer))
-  }
-  candidates.push(new TextDecoder('utf-8').decode(buffer))
+  return new TextDecoder(detectEncoding(buffer)).decode(buffer)
+}
 
-  let best = candidates[0]
-  let bestScore = textScore(best)
-  for (const candidate of candidates.slice(1)) {
+// Encoding detection only needs the head of the file: textScore looks at the first
+// 50k characters, so the losing candidates are decoded from a 512KB prefix instead
+// of the whole book (a 50MB GBK novel would otherwise be decoded four times over).
+const ENCODING_PROBE_BYTES = 512 * 1024
+
+function detectEncoding(buffer: Buffer): 'utf-8' | 'gb18030' | 'utf-16le' | 'utf-16be' {
+  const probe = buffer.length > ENCODING_PROBE_BYTES ? buffer.subarray(0, ENCODING_PROBE_BYTES) : buffer
+  let best: 'utf-8' | 'gb18030' | 'utf-16le' | 'utf-16be' = 'utf-8'
+  let bestScore = -Infinity
+  const consider = (encoding: typeof best, candidate: string): void => {
     const score = textScore(candidate)
     if (score > bestScore) {
-      best = candidate
+      best = encoding
       bestScore = score
     }
   }
+  // GB18030 accepts almost any byte pair, so UTF-16 input would otherwise turn into
+  // NUL-riddled mojibake and the chapter splitter would see a single "全文" chapter.
+  for (const encoding of ['gb18030', 'utf-16le', 'utf-16be'] as const) {
+    if (encoding !== 'gb18030' && buffer.length % 2 !== 0) continue
+    consider(encoding, new TextDecoder(encoding).decode(probe))
+  }
+  consider('utf-8', new TextDecoder('utf-8').decode(probe))
   return best
 }
 
@@ -336,6 +343,23 @@ interface CachedContent {
 const contentCache = new Map<string, CachedContent>()
 // Two books keep conversions warm while halving resident text memory.
 const CONTENT_CACHE_LIMIT = 2
+// V8 stores CJK text at ~2 bytes per character; cap the cache so two very large
+// books cannot pin hundreds of MB while idle.
+const CONTENT_CACHE_MAX_CHARS = 32 * 1024 * 1024
+
+function trimContentCache(): void {
+  let chars = 0
+  for (const entry of contentCache.values()) chars += entry.text.length
+  while (
+    contentCache.size > 1 &&
+    (contentCache.size > CONTENT_CACHE_LIMIT || chars > CONTENT_CACHE_MAX_CHARS)
+  ) {
+    const oldest = contentCache.keys().next().value
+    if (oldest === undefined) break
+    chars -= contentCache.get(oldest)?.text.length ?? 0
+    contentCache.delete(oldest)
+  }
+}
 
 async function readBookSourceText(book: BookSummary): Promise<string> {
   if (book.archivePath && book.archiveEntry) {
@@ -356,11 +380,7 @@ async function getContent(book: BookSummary): Promise<CachedContent> {
   const entry: CachedContent = { key, text, chapters: splitChapters(text) }
   contentCache.delete(book.id)
   contentCache.set(book.id, entry)
-  while (contentCache.size > CONTENT_CACHE_LIMIT) {
-    const oldest = contentCache.keys().next().value
-    if (oldest === undefined) break
-    contentCache.delete(oldest)
-  }
+  trimContentCache()
   return entry
 }
 

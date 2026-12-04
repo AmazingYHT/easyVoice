@@ -1,7 +1,8 @@
 import fs from 'fs/promises'
 import path from 'path'
 import { NOVEL_DIR, NOVEL_LIBRARY_DIR } from '../config'
-import { archiveKindOf, listArchiveNovels, readArchiveNovel } from './archive'
+import { archiveKindOf, openArchive } from './archive'
+import type { ArchiveReader } from './archive'
 import {
   ANALYSIS_VERSION,
   analyseBuffer,
@@ -381,7 +382,7 @@ export async function scanLibrary(options: ScanOptions | string = {}): Promise<S
     relPath: string
   }
 
-  const scanNovel = async (unit: FoundNovel, archiveBuffer?: Buffer, archiveKind?: 'zip' | 'rar') => {
+  const scanNovel = async (unit: FoundNovel, reader?: ArchiveReader) => {
     if (seen.has(unit.id)) return
     seen.add(unit.id)
 
@@ -420,11 +421,8 @@ export async function scanLibrary(options: ScanOptions | string = {}): Promise<S
 
     try {
       const analysis =
-        archiveBuffer && unit.archiveEntry && archiveKind
-          ? await analyseBuffer(
-              await readArchiveNovel(archiveBuffer, archiveKind, unit.archiveEntry),
-              unit.archiveEntry
-            )
+        reader && unit.archiveEntry
+          ? await analyseBuffer(await reader.read(unit.archiveEntry), unit.archiveEntry)
           : await analyseTextFile(unit.filePath)
       touched.push({
         id: unit.id,
@@ -481,11 +479,11 @@ export async function scanLibrary(options: ScanOptions | string = {}): Promise<S
         return
       }
 
-      let buffer: Buffer
+      let reader: ArchiveReader
       let novels
       try {
-        buffer = await fs.readFile(filePath)
-        novels = await listArchiveNovels(buffer, archiveKind)
+        reader = await openArchive(await fs.readFile(filePath), archiveKind)
+        novels = await reader.list()
       } catch {
         progress.skipped += 1
         return
@@ -507,8 +505,7 @@ export async function scanLibrary(options: ScanOptions | string = {}): Promise<S
             mtime,
             relPath: flattenArchiveRelPath(`${archiveRel}/${novel.entry}`, filePath),
           },
-          buffer,
-          archiveKind
+          reader
         )
       }
     } finally {

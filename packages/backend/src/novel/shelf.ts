@@ -8,10 +8,14 @@ export interface ShelfFolder {
 }
 
 export interface ShelfPage {
+  /** one page of book cards */
   items: BookSummary[]
-  /** matching books directly inside the current folder (or all matches while searching) */
-  total: number
+  /** one page of subfolder cards; folders come before books in the paging order */
   folders: ShelfFolder[]
+  /** folders + books in the current view, i.e. the pagination total */
+  total: number
+  /** books inside the current view (a folder counts every book below it) */
+  scopeBooks: number
   /** every book on the shelf, for "清空书架" and the empty state */
   totalAll: number
 }
@@ -35,8 +39,10 @@ function hasPrefix(segments: string[], prefix: string[]): boolean {
 }
 
 /**
- * One page of the shelf for `folder` (relPath segments joined by "/") plus the subfolder
- * cards of that folder. A keyword searches the whole library and returns no folders.
+ * One page of the shelf for `folder` (relPath segments joined by "/"). Subfolder cards
+ * and book cards share one pagination window (folders first), so a folder tree with
+ * thousands of branches stays a page of ~96 cards. A keyword searches the whole library
+ * and returns books only.
  */
 export async function queryShelf(query: ShelfQuery = {}): Promise<ShelfPage> {
   const books = await listIndexedBooks()
@@ -46,7 +52,7 @@ export async function queryShelf(query: ShelfQuery = {}): Promise<ShelfPage> {
   const limit = Math.min(MAX_LIMIT, Math.max(1, Math.floor(query.limit ?? DEFAULT_LIMIT)))
 
   let matches: BookSummary[]
-  const folders: ShelfFolder[] = []
+  let folderCards: ShelfFolder[] = []
 
   if (keyword) {
     matches = books.filter(
@@ -71,14 +77,19 @@ export async function queryShelf(query: ShelfQuery = {}): Promise<ShelfPage> {
       const next = segments[folder.length]
       counts.set(next, (counts.get(next) || 0) + 1)
     }
-    for (const [name, count] of counts) folders.push({ name, count })
-    folders.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
+    for (const [name, count] of counts) folderCards.push({ name, count })
+    folderCards.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
   }
 
+  const folderPage = folderCards.slice(offset, offset + limit)
+  const bookOffset = Math.max(0, offset - folderCards.length)
+  const bookLimit = limit - folderPage.length
+
   return {
-    items: matches.slice(offset, offset + limit),
-    total: matches.length,
-    folders,
+    items: matches.slice(bookOffset, bookOffset + bookLimit),
+    folders: folderPage,
+    total: folderCards.length + matches.length,
+    scopeBooks: matches.length + folderCards.reduce((sum, card) => sum + card.count, 0),
     totalAll: books.length,
   }
 }

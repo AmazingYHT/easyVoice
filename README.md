@@ -102,7 +102,24 @@ docker compose up -d
     - ./books2:/books2
   ```
 
-- 多目录部署时保持默认即可，**不要**设置 `NOVEL_LIBRARY_DIR`——它只会替换默认目录，不会让多个挂载点自动生效
+- 方式 C：只有一个书库，想让它就是「默认书库」（弹窗里显示为默认，不用手动添加）：
+  - C1：把宿主机目录挂到默认库路径上（`novel-data` 其余数据不受影响）：
+
+    ```yaml
+    volumes:
+      - /mnt/nas/novels:/app/novel-data/library:ro
+    ```
+
+  - C2：或保留任意容器路径，用环境变量把默认目录指过去（仓库自带的两份 compose 已转发该变量，写进 `.env` 即可；自己精简的 compose 需加一行 `- NOVEL_LIBRARY_DIR=${NOVEL_LIBRARY_DIR:-}` 或直接 `- NOVEL_LIBRARY_DIR=/books`）：
+
+    ```yaml
+    volumes:
+      - /mnt/nas/novels:/books:ro
+    environment:
+      - NOVEL_LIBRARY_DIR=/books
+    ```
+
+- 多目录部署时保持 `NOVEL_LIBRARY_DIR` 默认值，只在页面的书库列表里添加额外目录——它只**替换**默认目录，不会让多个挂载点自动生效
 
 #### 方式二：在 Linux 机器上本地构建镜像
 
@@ -291,7 +308,7 @@ curl -X POST http://localhost:3000/api/v1/tts/generateJson \
 1. 将 `.txt` / `.epub` / `.pdf` / `.mobi` 小说或 `.zip` / `.rar` 压缩包放进扫描目录（`NOVEL_LIBRARY_DIR`，默认 `novel-data/library`），或在页面中导入；压缩包内的每个小说文件会单独成为一本书（扫描版 PDF 与 HUFF/CDIC 压缩的 MOBI 暂不支持）
    - 书库支持**多个扫描目录**：在「扫描本地书籍 → 书库目录」里可以添加/移除多个路径（保存在 `novel-data/library.json`）。Docker 部署时，推荐把宿主机目录挂到默认书库的子目录，扫描默认目录即可（如 `-v D:/Books:/app/novel-data/library/books`）；也可以挂到任意容器路径后在页面中逐个添加（如 `-v D:/Novels:/novels` 后添加 `/novels`）。
    - 扫描在**后台任务**中执行：书架顶部会常驻进度横幅（遍历目录 → 解析书籍），关闭弹窗或刷新页面后进度仍会继续显示；可以随时「停止扫描」，已入库的书目不受影响，本次未提交的进度直接丢弃。
-   - 大书库（几十万文件）也可以直接扫：单次遍历上限 20 万个文件（达到上限会在结果里提示被截断），已入库且文件未变动的书会跳过解析、只增量更新；超大 PDF/压缩包解析内存不足时调大 `NODE_MAX_OLD_SPACE_MB`。书架按文件夹分页加载（只在服务端查当前页和子文件夹计数），十万级书目也不卡。
+   - 大书库（几十万文件）也可以直接扫：单次遍历上限 20 万个文件（达到上限会在结果里提示被截断），已入库且文件未变动的书会跳过解析、只增量更新；超大 PDF/压缩包解析内存不足时调大 `NODE_MAX_OLD_SPACE_MB`。书架在服务端分页，文件夹卡片和书籍卡片共用一个分页窗口（每页 48/96/192，分页条常驻），即使根目录下有几千个子文件夹也只渲染当前页，十万级书目也不卡。
 2. 打开「小说转有声」→ 书架 → 选择书名，勾选要生成的章节
 3. 选择渠道与音色，设置每 N 章合成一个文件，点击「生成 MP3」
 4. 任务在后台执行（可离开页面），进度按章节与分段实时更新；完成后可试听、下载，文件保存到 `NOVEL_OUTPUT_DIR`
@@ -366,7 +383,7 @@ pnpm dev
 | `TASK_TTL_MS`      | `3600000`                     | `/create` 任务完成后可查询的保留时长（毫秒） |
 | `ALLOW_PRIVATE_OPENAI_URL` | `false`               | 是否允许**用户在网页/API 中填写**的 OpenAI API 地址指向本机/内网（如 `http://127.0.0.1:11434/v1`、`192.168.x.x`）。仅在自托管、服务不对公网开放时设为 `true` |
 | `CHANNELS_SECRET`  | -                             | 渠道 API Key 的服务端加密密钥（推荐必配，可用 `openssl rand -hex 32` 生成）。多实例部署必须保持一致；未配置时回退到自动生成的 `data/channels.key` |
-| `NOVEL_LIBRARY_DIR`| `<项目>/novel-data/library`   | 默认小说扫描目录（递归扫描子目录），存放 `.txt` / `.epub` / `.pdf` / `.mobi` 小说及 `.zip` / `.rar` 压缩包；额外目录可在页面「扫描本地书籍」中再添加多个。多目录部署时保持默认即可，把它指向某个挂载点只会**替换默认目录**，不会让多个挂载点自动生效 |
+| `NOVEL_LIBRARY_DIR`| `<项目>/novel-data/library`   | 默认小说扫描目录（递归扫描子目录），存放 `.txt` / `.epub` / `.pdf` / `.mobi` 小说及 `.zip` / `.rar` 压缩包；额外目录可在页面「扫描本地书籍」中再添加多个。单库部署可直接指向挂载的容器路径（如 `/books`）作为「默认书库」；多目录部署时保持默认，把它指向某个挂载点只会**替换默认目录**，不会让多个挂载点自动生效 |
 | `NOVEL_OUTPUT_DIR` | `<项目>/novel-output`         | 小说有声**默认**输出目录，可填绝对路径或相对项目根目录的路径；额外输出目录在页面生成选项的「管理」里添加（保存在 `novel-data/output-dirs.json`），Docker 部署需先把目录挂载进容器再添加容器内路径 |
 | `NODE_MAX_OLD_SPACE_MB` | `512`                    | 仅 Docker（两个 compose 转发为 `NODE_OPTIONS=--max-old-space-size`）：限制 Node 堆上限以压低常驻内存；扫描超大 PDF/压缩包遇到内存不足时可调大（如 `1024`） |
 
@@ -374,7 +391,7 @@ pnpm dev
 - **API 地址安全（SSRF 防护）**：用户自己填写的 `openaiBaseUrl` 只能是 http/https 公网地址；指向本机、内网、链路本地、云厂商元数据（如 `169.254.169.254`）等地址会被拒绝（HTTP 400），服务端会先解析域名校验 IP，并把连接固定到校验过的 IP（防 DNS rebinding），且不跟随重定向。服务器自己配置的 `OPENAI_BASE_URL` 不受此限制，本地大模型直接写在 `OPENAI_BASE_URL` 里即可；若确实需要让用户填写内网地址，设置 `ALLOW_PRIVATE_OPENAI_URL=true`（元数据等保留地址仍会被拦截）。
 - **渠道加密密钥**：配置 `CHANNELS_SECRET` 后，服务启动时会自动把已用 `data/channels.key` 加密的 Key 重新加密，并删除旧密钥文件。更换 `CHANNELS_SECRET` 会导致已保存的 Key 无法解密，需要重新填写。
 - **配置文件**：可在 `.env` 或 `packages/backend/.env` 中设置，优先级为 `packages/backend/.env > .env`。  
-- **Docker 配置**：通过 `-e` 参数传入环境变量，如上文示例；两个 compose 文件已把 `CHANNELS_SECRET`、`NOVEL_LIBRARY_DIR`、`NOVEL_OUTPUT_DIR`、`NODE_MAX_OLD_SPACE_MB`（Node 堆上限，默认 512MB）从 `.env` 转发进容器，留空则使用容器内默认值。
+- **Docker 配置**：通过 `-e` 参数传入环境变量，如上文示例；两个 compose 文件已把 `CHANNELS_SECRET`、`NOVEL_LIBRARY_DIR`、`NOVEL_OUTPUT_DIR`、`NODE_MAX_OLD_SPACE_MB`（Node 堆上限，默认 512MB）从 `.env` 转发进容器，留空则使用容器内默认值。此外两个 compose 都设置了 `mem_limit: 2g` 作为容器内存硬上限（防止扫描/解析异常大文件耗尽宿主机内存，超出会被 OOM 杀掉并由重启策略拉起），按机器内存自行调整。
 
 ## FAQ
 
@@ -394,10 +411,10 @@ pnpm dev
 - A: 默认在 `NOVEL_OUTPUT_DIR`（`<项目>/novel-output/<书名>/<生成时间>_<任务尾号>/`），Docker 下对应挂载的 `/app/novel-output`。生成前也可以在生成选项里切换到「管理」中添加的额外输出目录。生成记录保存在 `novel-data`，清理记录不会删除已生成的音频文件。
 
 - **Q: Docker 容器内存占用高（1GB 以上）？**
-- A: 扫描/解析大 PDF、压缩包时会整文件读入内存，Node 峰值后不会立刻把内存还给系统，Docker 统计里还包含文件缓存。镜像默认已用 `NODE_OPTIONS=--max-old-space-size=512` 限制堆（可用 `NODE_MAX_OLD_SPACE_MB` 调大），扫描并发降为 2、正文缓存保留 2 本。查看真实占用：`docker top easyvoice`（RSS 列，单位 KB）或 `docker exec easyvoice sh -c 'grep VmRSS /proc/1/status'`；若与 `docker stats` 差距很大，多出来的就是可回收的文件缓存。
+- A: `NODE_OPTIONS=--max-old-space-size=512` **只限制 Node 的 JS 堆**，不是容器总内存；完整占用还包括压缩包/PDF 的 Buffer、pdf.js 原生内存和可回收的文件缓存。扫描/解析峰值过后，V8 堆会停在高水位、Linux 页缓存也不会主动释放，所以空闲时常驻 1GB+ 属于正常现象，不是泄漏（重启容器可立即回落）。两个 compose 已加 `mem_limit: 2g` 作为容器硬上限（超出会被 OOM 杀掉并由 restart 策略拉起），内存紧张的机器可改小；大 PDF 解析被 OOM 时调大，并同步调大 `NODE_MAX_OLD_SPACE_MB`。当前版本已压低峰值：非 UTF-8 文本先用 512KB 前缀探测编码、只对选中的编码解码全文；文本清洗合并为单次替换；扫描压缩包只建一次解压器（RAR 不再逐条整包拷贝）；正文缓存按 32M 字符封顶。查看真实占用：`docker stats --no-stream easyvoice`；`docker exec easyvoice sh -c 'grep -E "VmRSS|VmHWM" /proc/1/status'`；`docker exec easyvoice sh -c 'grep -E "^(anon|file) " /sys/fs/cgroup/memory.stat'`——`file` 大而 `anon` 小说明主要是可回收页缓存。连续扫描两轮 RSS 不再增长即为高水位复用；每轮都明显上涨才需要排查。
 
 - **Q: 书库有几十万个文件（几百 GB），怎么扫？**
-- A: 先确认宿主机目录已只读挂载进容器（如 `-v /SATA存储/E-Books:/ebooks:ro`），再在「扫描本地书籍」里添加**容器内路径** `/ebooks`（直接填宿主机路径会提示目录不存在）。扫描在后台进行，可以关页面；单次遍历上限 20 万个文件，达到上限会提示截断，可分批添加或分多次扫描。之后再扫只对新增/变动文件做解析，速度快很多；书架是服务端分页加载，书目多了只会增加翻页，不会一次全量加载。
+- A: 先确认宿主机目录已只读挂载进容器（如 `-v /SATA存储/E-Books:/ebooks:ro`），再在「扫描本地书籍」里添加**容器内路径** `/ebooks`（直接填宿主机路径会提示目录不存在）。扫描在后台进行，可以关页面；单次遍历上限 20 万个文件，达到上限会提示截断，可分批添加或分多次扫描。之后再扫只对新增/变动文件做解析，速度快很多；书架是服务端分页加载（文件夹卡片也参与分页），书目再多也只会增加翻页，不会一次全量渲染。
 
 - **Q: 本地构建镜像时卡在 `Corepack is about to download ... pnpm`，报 `ETIMEDOUT` / `fetch failed`？**
 - A: 容器内访问 `registry.npmjs.org` 失败。使用 [docker-compose.build.yml](./docker-compose.build.yml) 构建时默认已切换到 npmmirror；如果直接用 `docker build` 或需要其他源，加 `--build-arg NPM_REGISTRY=<你的 npm 源>`。完全无法出网时，请配置内网 npm 镜像或为 Docker 构建配置代理。
