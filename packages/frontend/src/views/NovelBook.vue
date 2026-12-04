@@ -83,11 +83,12 @@
 
             <el-form label-width="92px" class="convert-form">
               <el-form-item label="语音渠道">
-                <el-radio-group v-model="channelKey">
-                  <el-radio-button v-for="channel in channels" :key="channel.key" :value="channel.key">
+                <el-radio-group v-if="visibleChannels.length > 1" v-model="channelKey">
+                  <el-radio-button v-for="channel in visibleChannels" :key="channel.key" :value="channel.key">
                     {{ channel.name }}
                   </el-radio-button>
                 </el-radio-group>
+                <span v-else-if="visibleChannels.length" class="channel-static">{{ visibleChannels[0]?.name }}</span>
               </el-form-item>
               <el-form-item :label="isVoiceSelectable ? '音色' : '渠道配置'">
                 <div v-if="isVoiceSelectable" class="voice-picker">
@@ -374,6 +375,12 @@ const convertPanel = ref<{ $el?: HTMLElement } | null>(null)
 let pollTimer: ReturnType<typeof setInterval> | undefined
 
 const currentChannel = computed(() => channels.value.find((channel) => channel.key === channelKey.value))
+// A channel saved as default on the generate page is used directly here; listing it
+// again as a separate option would only duplicate the same choice.
+const visibleChannels = computed(() => {
+  const saved = channels.value.find((channel) => channel.key === 'easyvoice')?.savedDefault
+  return saved ? channels.value.filter((channel) => channel.key === 'easyvoice') : channels.value
+})
 const isEdgeChannel = computed(() => !currentChannel.value?.provider || currentChannel.value.provider === 'edge')
 const savedVoiceMode = computed(() =>
   currentChannel.value?.provider === 'mimo' ? currentChannel.value.voiceMode || 'voice' : 'voice'
@@ -488,18 +495,14 @@ async function loadBook() {
 async function loadChannels() {
   try {
     channels.value = await getChannels()
-    // Follow the channel last selected in the generate page (e.g. after saving
-    // a MiMo voice/clone/design config there).
+    // Follow the generate page: a saved default channel is used directly; otherwise
+    // start from the channel last selected there (e.g. a MiMo voice/clone/design config).
     const lastKey = audioConfig.voiceMode.startsWith('channel:')
       ? audioConfig.voiceMode.slice('channel:'.length)
       : ''
-    const lastChannel = lastKey ? channels.value.find((item) => item.key === lastKey) : undefined
-    if (lastChannel) {
-      channelKey.value = lastChannel.key
-      applyChannelDefaults(lastChannel)
-      return
-    }
-    applyChannelDefaults(currentChannel.value)
+    const lastChannel = lastKey ? visibleChannels.value.find((item) => item.key === lastKey) : undefined
+    channelKey.value = lastChannel?.key ?? 'easyvoice'
+    applyChannelDefaults(lastChannel ?? currentChannel.value)
   } catch (err) {
     ElMessage.error((err as Error).message)
   }
@@ -844,6 +847,10 @@ onBeforeUnmount(() => {
 .voice-picker-hint {
   font-size: 12.5px;
   color: var(--ev-text-muted, #9ca3af);
+}
+.channel-static {
+  font-size: 14px;
+  color: var(--ev-text, #e5e7eb);
 }
 .channel-config-summary {
   display: flex;

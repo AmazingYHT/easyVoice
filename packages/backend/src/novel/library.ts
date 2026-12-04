@@ -22,12 +22,15 @@ import type {
   LibrarySource,
   ScanProgress,
   ScanResult,
+  ScanSkipItem,
 } from './types'
 
 const LIBRARY_STATE = path.join(NOVEL_DIR, 'library.json')
 const MAX_FILE_SIZE = 50 * 1024 * 1024
 // Large libraries need a generous cap; hitting it is reported as `truncated`.
 export const MAX_SCAN_FILES = 200000
+// Skipped entries kept for the UI; the count in `skipped` still covers everything.
+const MAX_SKIPPED_ITEMS = 200
 const MAX_DEPTH = 16
 const SKIP_DIRS = new Set(['node_modules', '.git', '.svn', '__pycache__', 'audio', '.cache'])
 
@@ -338,6 +341,11 @@ export async function scanLibrary(options: ScanOptions | string = {}): Promise<S
     if (isCancelled?.()) throw new ScanCancelled()
   }
   const report = () => onProgress?.({ ...progress })
+  const skippedItems: ScanSkipItem[] = []
+  const noteSkip = (filePath: string, reason: string) => {
+    progress.skipped += 1
+    if (skippedItems.length < MAX_SKIPPED_ITEMS) skippedItems.push({ path: filePath, reason })
+  }
 
   const state = await readState()
   let targets = state.sources
@@ -448,8 +456,9 @@ export async function scanLibrary(options: ScanOptions | string = {}): Promise<S
       })
       if (prev) progress.updated += 1
       else progress.added += 1
-    } catch {
-      progress.skipped += 1
+    } catch (err) {
+      const label = unit.archiveEntry ? `${unit.filePath} › ${unit.archiveEntry}` : unit.filePath
+      noteSkip(label, `解析失败：${((err as Error).message || '格式不支持或文件已损坏').slice(0, 120)}`)
     }
   }
 
@@ -463,10 +472,19 @@ export async function scanLibrary(options: ScanOptions | string = {}): Promise<S
       try {
         stat = await fs.stat(filePath)
       } catch {
+        noteSkip(filePath, '读取失败（文件可能已被删除）')
         return
       }
-      if (!stat.isFile() || stat.size === 0 || stat.size > MAX_FILE_SIZE) {
-        progress.skipped += 1
+      if (!stat.isFile()) {
+        noteSkip(filePath, '不是常规文件')
+        return
+      }
+      if (stat.size === 0) {
+        noteSkip(filePath, '空文件')
+        return
+      }
+      if (stat.size > MAX_FILE_SIZE) {
+        noteSkip(filePath, '超过 50MB 单文件上限')
         return
       }
       const mtime = new Date(stat.mtimeMs).toISOString()
@@ -490,11 +508,11 @@ export async function scanLibrary(options: ScanOptions | string = {}): Promise<S
         reader = await openArchive(await fs.readFile(filePath), archiveKind)
         novels = await reader.list()
       } catch {
-        progress.skipped += 1
+        noteSkip(filePath, '压缩包无法打开（可能已损坏）')
         return
       }
       if (!novels.length) {
-        progress.skipped += 1
+        noteSkip(filePath, '压缩包内没有可导入的小说')
         return
       }
       const archiveRel = path.relative(source, filePath) || path.basename(filePath)
@@ -547,6 +565,7 @@ export async function scanLibrary(options: ScanOptions | string = {}): Promise<S
     removed: stale.length,
     unchanged: progress.unchanged,
     skipped: progress.skipped,
+    skippedItems,
     sources: (await toInfo(state, books)).sources,
   }
 }

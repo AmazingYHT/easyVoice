@@ -1,5 +1,5 @@
 import { listStoredChannels, getStoredChannel } from '../channels/store'
-import { getEasyVoiceConfig, hasSavedEasyVoiceConfig } from '../channels/easyvoice'
+import { getEasyVoiceConfig } from '../channels/easyvoice'
 import { providerMaxChars, providerVoices } from '../channels/voices'
 import type { NovelChannel, NovelChannelConfig } from './types'
 
@@ -20,7 +20,6 @@ const EASYVOICE_VOICES = [
 
 export function easyVoiceChannel(): NovelChannelConfig {
   const config = getEasyVoiceConfig()
-  const label = hasSavedEasyVoiceConfig() ? 'EasyVoice（默认）' : 'EasyVoice（预设语音）'
   if (config.channelKey) {
     const stored = getStoredChannel(config.channelKey)
     if (stored && stored.enabled && stored.supportsNovel) {
@@ -28,7 +27,8 @@ export function easyVoiceChannel(): NovelChannelConfig {
         key: 'easyvoice',
         synthesisKey: stored.key,
         sourceName: stored.name,
-        name: label,
+        savedDefault: true,
+        name: `EasyVoice（${stored.name}）`,
         maxChars: providerMaxChars(stored.provider),
         defaultVoice: stored.defaultVoice,
         voices: providerVoices(stored.provider).map((voice) => ({ id: voice.id, name: voice.name })),
@@ -41,7 +41,7 @@ export function easyVoiceChannel(): NovelChannelConfig {
   }
   return {
     key: 'easyvoice',
-    name: label,
+    name: 'EasyVoice（预设）',
     maxChars: 3000,
     defaultVoice: config.voice,
     defaultRate: config.rate,

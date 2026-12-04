@@ -63,11 +63,6 @@ export function getEasyVoiceConfig(): EasyVoiceConfig {
   }
 }
 
-/** Whether the user has explicitly saved a default (preset or a channel). */
-export function hasSavedEasyVoiceConfig(): boolean {
-  return fs.existsSync(STORE_FILE)
-}
-
 /** Keep the saved default pointing at a channel after its key is migrated. */
 export function repointEasyVoiceChannel(from: string, to: string): void {
   if (!fs.existsSync(STORE_FILE)) return

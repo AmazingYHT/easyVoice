@@ -24,7 +24,7 @@ import {
   providerModel,
 } from '../channels/voices'
 import { generateDesignedVoiceSample } from '../channels/designVoice'
-import { getEasyVoiceConfig, hasSavedEasyVoiceConfig, saveEasyVoiceConfig } from '../channels/easyvoice'
+import { getEasyVoiceConfig, saveEasyVoiceConfig } from '../channels/easyvoice'
 import { assertSafeOpenaiBaseUrlResolved, policyFromEnv } from '../utils/ssrf'
 import { ensureDir } from '../utils'
 import type { ChannelInput, StoredChannel } from '../channels/types'
@@ -37,7 +37,7 @@ function builtinChannels() {
   return [
     {
       key: 'easyvoice',
-      name: hasSavedEasyVoiceConfig() ? 'EasyVoice（默认）' : 'EasyVoice（预设语音）',
+      name: 'EasyVoice（预设）',
       provider: 'edge',
       supportsNovel: true,
       defaultVoice: easyvoice.voice,

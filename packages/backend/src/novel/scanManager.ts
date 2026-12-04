@@ -39,7 +39,7 @@ class ScanManager {
   start(onlyPath?: string): ScanTaskState {
     if (this.running) return this.getState()
     this.cancelRequested = false
-    this.state = { ...initialProgress(), status: 'running', startedAt: nowIso() }
+    this.state = { ...initialProgress(), status: 'running', startedAt: nowIso(), skippedItems: [] }
     this.running = this.run(onlyPath)
     return this.getState()
   }
@@ -72,6 +72,7 @@ class ScanManager {
         removed: result.removed,
         unchanged: result.unchanged,
         skipped: result.skipped,
+        skippedItems: result.skippedItems,
       }
     } catch (err) {
       const cancelled = err instanceof ScanCancelled

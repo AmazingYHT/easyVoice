@@ -66,12 +66,19 @@ export interface ExcludedBook {
   exists: boolean
 }
 
+/** A file the last scan could not ingest, with the reason shown in the UI. */
+export interface ScanSkipItem {
+  path: string
+  reason: string
+}
+
 export interface ScanResult {
   added: number
   updated: number
   removed: number
   unchanged: number
   skipped: number
+  skippedItems: ScanSkipItem[]
   sources: LibrarySource[]
 }
 
@@ -102,6 +109,8 @@ export interface ScanTaskState extends ScanProgress {
   /** cancellation requested; the current book finishes first */
   cancelling?: boolean
   error?: string
+  /** skipped files of the last finished scan (capped, for troubleshooting) */
+  skippedItems?: ScanSkipItem[]
 }
 
 export interface NovelVoice {
@@ -115,6 +124,8 @@ export interface NovelChannelConfig {
   synthesisKey?: string
   /** display name of the channel behind an alias */
   sourceName?: string
+  /** the generate page saved this channel as the default, so the novel page uses it directly */
+  savedDefault?: boolean
   name: string
   /** soft limit for one TTS request */
   maxChars: number

@@ -77,12 +77,19 @@ export interface ScanProgress {
 
 export type ScanStatus = 'idle' | 'running' | 'completed' | 'failed' | 'cancelled'
 
+export interface ScanSkipItem {
+  path: string
+  reason: string
+}
+
 export interface ScanTaskState extends ScanProgress {
   status: ScanStatus
   startedAt?: string
   finishedAt?: string
   cancelling?: boolean
   error?: string
+  /** skipped files of the last finished scan (capped, for troubleshooting) */
+  skippedItems?: ScanSkipItem[]
 }
 
 export interface NovelVoice {
@@ -95,6 +102,8 @@ export interface NovelChannel {
   name: string
   /** display name of the channel behind the built-in default alias */
   sourceName?: string
+  /** the generate page saved this channel as the default, so it is used directly */
+  savedDefault?: boolean
   maxChars: number
   defaultVoice: string
   /** saved prosody defaults (built-in EasyVoice only) */

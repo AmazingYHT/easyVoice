@@ -89,6 +89,18 @@
           <div class="folder-face">
             <el-icon :size="46"><UploadFilled v-if="shelf.kind === 'upload'" /><Collection v-else /></el-icon>
             <span v-if="shelf.isDefault" class="archive-tag">默认</span>
+            <el-button
+              v-if="shelf.kind === 'library'"
+              class="shelf-scan-btn"
+              text
+              circle
+              size="small"
+              title="只扫描此书架"
+              :disabled="isScanning"
+              @click.stop="runScan(shelf.path)"
+            >
+              <el-icon><Refresh /></el-icon>
+            </el-button>
           </div>
           <div class="book-info">
             <div class="book-name" :title="shelf.path || shelf.name">{{ shelf.name }}</div>
@@ -178,7 +190,18 @@
           <span class="muted">—</span>
           <span class="muted">—</span>
           <span class="muted">—</span>
-          <span />
+          <span class="row-scan">
+            <el-button
+              v-if="shelf.kind === 'library'"
+              text
+              size="small"
+              title="只扫描此书架"
+              :disabled="isScanning"
+              @click.stop="runScan(shelf.path)"
+            >
+              <el-icon><Refresh /></el-icon>
+            </el-button>
+          </span>
         </div>
 
         <div
@@ -275,6 +298,17 @@
         />
       </div>
 
+      <el-collapse v-if="!isScanning && scanSkippedItems.length" class="scan-skipped">
+        <el-collapse-item
+          :title="`上次扫描跳过的文件（显示 ${scanSkippedItems.length} 条 / 共 ${scanState?.skipped || 0} 条）`"
+        >
+          <div v-for="item in scanSkippedItems" :key="item.path" class="skipped-item">
+            <div class="skipped-path" :title="item.path">{{ item.path }}</div>
+            <div class="skipped-reason">{{ item.reason }}</div>
+          </div>
+        </el-collapse-item>
+      </el-collapse>
+
       <div class="library-dir">
         <span>默认书库：</span>
         <code>{{ library.defaultDir }}</code>
@@ -290,9 +324,21 @@
               <span v-else>{{ source.bookCount }} 本</span>
             </div>
           </div>
-          <el-button v-if="!source.isDefault" text type="danger" size="small" @click="removeSource(source)">
-            移除
-          </el-button>
+          <div class="source-actions">
+            <el-button text type="primary" size="small" :disabled="isScanning" @click="runScan(source.path)">
+              扫描
+            </el-button>
+            <el-button
+              v-if="!source.isDefault"
+              text
+              type="danger"
+              size="small"
+              :disabled="isScanning"
+              @click="removeSource(source)"
+            >
+              移除
+            </el-button>
+          </div>
         </div>
       </div>
 
@@ -392,7 +438,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Box, Collection, Document, Folder, Grid, List, UploadFilled } from '@element-plus/icons-vue'
+import { Box, Collection, Document, Folder, Grid, List, Refresh, UploadFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadFile, UploadInstance } from 'element-plus'
 import NovelCover from '@/components/NovelCover.vue'
@@ -477,6 +523,7 @@ const scanDialog = ref(false)
 const scanState = ref<ScanTaskState | null>(null)
 let scanTimer: ReturnType<typeof setInterval> | undefined
 const isScanning = computed(() => scanState.value?.status === 'running')
+const scanSkippedItems = computed(() => scanState.value?.skippedItems ?? [])
 const scanPercent = computed(() => {
   const state = scanState.value
   if (!state || state.phase !== 'analyzing' || !state.total) return 0
@@ -1293,6 +1340,27 @@ onBeforeUnmount(() => {
 .shelf-card .folder-face {
   background: linear-gradient(150deg, hsl(196 58% 50%) 0%, hsl(224 52% 38%) 100%);
 }
+.shelf-scan-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.22);
+  backdrop-filter: blur(2px);
+  &:hover,
+  &:focus {
+    color: #fff;
+    background: rgba(0, 0, 0, 0.4);
+  }
+  &.is-disabled {
+    color: rgba(255, 255, 255, 0.6);
+    background: rgba(0, 0, 0, 0.14);
+  }
+}
+.row-scan {
+  display: flex;
+  justify-content: flex-end;
+}
 .archive-tag {
   position: absolute;
   right: 8px;
@@ -1442,6 +1510,40 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: var(--ev-text-muted, #6b7280);
 }
+.scan-skipped {
+  margin: 4px 0 12px;
+  border-top: none;
+  border-bottom: none;
+  :deep(.el-collapse-item__header) {
+    font-size: 13px;
+    color: var(--ev-text-muted, #6b7280);
+  }
+  :deep(.el-collapse-item__content) {
+    padding-bottom: 4px;
+  }
+}
+.skipped-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  border-top: 1px dashed rgba(0, 0, 0, 0.05);
+}
+.skipped-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ev-text, #303133);
+}
+.skipped-reason {
+  flex: none;
+  max-width: 45%;
+  color: #d97706;
+}
 .source-list {
   max-height: 220px;
   overflow-y: auto;
@@ -1473,6 +1575,12 @@ onBeforeUnmount(() => {
   margin-top: 4px;
   font-size: 12px;
   color: var(--ev-text-muted, #6b7280);
+}
+.source-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
 }
 .source-add {
   display: flex;
