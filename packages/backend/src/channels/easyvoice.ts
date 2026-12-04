@@ -1,11 +1,19 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { getStoredChannel } from './store'
+import { getStoredChannel, encryptSecret, tryDecryptSecret } from './store'
+
+/** LLM endpoint saved alongside the AI default (key encrypted like channel keys). */
+export interface EasyVoiceLlmConfig {
+  baseUrl: string
+  model: string
+  apiKeyEnc: string
+}
 
 /**
  * Saved default of the built-in channel slot used by the novel page.
  * Without `channelKey` it is plain Edge (preset voice + prosody); with a
- * `channelKey` it delegates to that stored channel (MiMo/OpenAI/Google).
+ * `channelKey` it delegates to that stored channel (MiMo/OpenAI/Google);
+ * with `voiceMode: 'ai'` the novel job casts voices with the saved LLM.
  */
 export interface EasyVoiceConfig {
   voice: string
@@ -13,6 +21,8 @@ export interface EasyVoiceConfig {
   pitch: string
   volume: string
   channelKey?: string
+  voiceMode?: 'ai'
+  llm?: EasyVoiceLlmConfig
 }
 
 const DATA_DIR = path.join(__dirname, '..', '..', 'data')
@@ -45,6 +55,16 @@ function normalizeVoice(value: unknown, fallback: string): string {
   return VOICE_RE.test(raw) ? raw : fallback
 }
 
+function normalizeLlm(value: unknown): EasyVoiceLlmConfig | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const raw = value as Record<string, unknown>
+  const baseUrl = typeof raw.baseUrl === 'string' ? raw.baseUrl.trim() : ''
+  const model = typeof raw.model === 'string' ? raw.model.trim() : ''
+  const apiKeyEnc = typeof raw.apiKeyEnc === 'string' ? raw.apiKeyEnc : ''
+  if (!baseUrl && !model && !apiKeyEnc) return undefined
+  return { baseUrl, model, apiKeyEnc }
+}
+
 export function getEasyVoiceConfig(): EasyVoiceConfig {
   try {
     const parsed = JSON.parse(fs.readFileSync(STORE_FILE, 'utf8')) as Partial<EasyVoiceConfig>
@@ -57,9 +77,42 @@ export function getEasyVoiceConfig(): EasyVoiceConfig {
     if (typeof parsed.channelKey === 'string' && parsed.channelKey.trim()) {
       config.channelKey = parsed.channelKey.trim()
     }
+    if (parsed.voiceMode === 'ai') {
+      config.voiceMode = 'ai'
+      const llm = normalizeLlm(parsed.llm)
+      if (llm) config.llm = llm
+    }
     return config
   } catch {
     return { ...DEFAULT_EASYVOICE_CONFIG }
+  }
+}
+
+/** Whether the saved default holds actual values (written by the save UI, not an empty `{}`). */
+export function hasSavedEasyVoiceConfig(): boolean {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(STORE_FILE, 'utf8')) as Record<string, unknown>
+    if (['voice', 'rate', 'pitch', 'volume', 'channelKey'].some(
+      (key) => typeof parsed[key] === 'string' && (parsed[key] as string).trim() !== ''
+    )) return true
+    return parsed.voiceMode === 'ai' || !!normalizeLlm(parsed.llm)
+  } catch {
+    return false
+  }
+}
+
+/** LLM credentials for novel jobs when the AI default is active; undefined otherwise. */
+export function getEasyVoiceLlm(): { baseURL?: string; apiKey?: string; model?: string } | undefined {
+  const config = getEasyVoiceConfig()
+  if (config.voiceMode !== 'ai') return undefined
+  let apiKey = ''
+  if (config.llm?.apiKeyEnc) {
+    apiKey = tryDecryptSecret(config.llm.apiKeyEnc) ?? ''
+  }
+  return {
+    baseURL: config.llm?.baseUrl || undefined,
+    apiKey: apiKey || undefined,
+    model: config.llm?.model || undefined,
   }
 }
 
@@ -72,9 +125,22 @@ export function repointEasyVoiceChannel(from: string, to: string): void {
   fs.writeFileSync(STORE_FILE, JSON.stringify(config, null, 2), { mode: 0o600 })
 }
 
+function nextLlmConfig(input: unknown, current: EasyVoiceLlmConfig | undefined): EasyVoiceLlmConfig | undefined {
+  if (!input || typeof input !== 'object') return current
+  const raw = input as Record<string, unknown>
+  const baseUrl = typeof raw.baseUrl === 'string' ? raw.baseUrl.trim() : current?.baseUrl || ''
+  const model = typeof raw.model === 'string' ? raw.model.trim() : current?.model || ''
+  const apiKey = typeof raw.apiKey === 'string' ? raw.apiKey.trim() : ''
+  const apiKeyEnc = apiKey ? encryptSecret(apiKey) : current?.apiKeyEnc || ''
+  if (!baseUrl && !model && !apiKeyEnc) return undefined
+  return { baseUrl, model, apiKeyEnc }
+}
+
 /**
  * Save the default. `channelKey: null` (or empty) switches back to built-in Edge;
- * omitting it keeps the current target. A channel key must be a usable novel channel.
+ * omitting it keeps the current target. `voiceMode: 'ai'` stores the AI casting
+ * default (key encrypted); `voiceMode: 'preset'` clears it. A channel key must be
+ * a usable novel channel.
  */
 export function saveEasyVoiceConfig(input: Record<string, unknown>): EasyVoiceConfig {
   const current = getEasyVoiceConfig()
@@ -100,6 +166,23 @@ export function saveEasyVoiceConfig(input: Record<string, unknown>): EasyVoiceCo
     }
   } else if (current.channelKey) {
     next.channelKey = current.channelKey
+  }
+
+  if (input.voiceMode === 'ai') {
+    next.channelKey = undefined
+    next.voiceMode = 'ai'
+    const llm = nextLlmConfig(input.llm, current.llm)
+    if (llm) next.llm = llm
+  } else if (input.voiceMode === 'preset' || next.channelKey) {
+    // switching back to preset (or to a stored channel) drops the AI default
+  } else if (current.voiceMode === 'ai') {
+    next.voiceMode = 'ai'
+    if (current.llm) next.llm = current.llm
+  }
+
+  if (!next.voiceMode) {
+    delete next.voiceMode
+    delete next.llm
   }
 
   fs.mkdirSync(DATA_DIR, { recursive: true })

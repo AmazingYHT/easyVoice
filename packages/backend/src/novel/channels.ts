@@ -1,5 +1,5 @@
 import { listStoredChannels, getStoredChannel } from '../channels/store'
-import { getEasyVoiceConfig } from '../channels/easyvoice'
+import { getEasyVoiceConfig, hasSavedEasyVoiceConfig } from '../channels/easyvoice'
 import { providerMaxChars, providerVoices } from '../channels/voices'
 import type { NovelChannel, NovelChannelConfig } from './types'
 
@@ -39,8 +39,26 @@ export function easyVoiceChannel(): NovelChannelConfig {
       }
     }
   }
+  if (config.voiceMode === 'ai') {
+    return {
+      key: 'easyvoice',
+      savedDefault: true,
+      ai: true,
+      name: 'EasyVoice（AI 推荐）',
+      maxChars: 3000,
+      defaultVoice: config.voice,
+      defaultRate: config.rate,
+      defaultPitch: config.pitch,
+      defaultVolume: config.volume,
+      voices: EASYVOICE_VOICES,
+      provider: 'edge',
+    }
+  }
   return {
     key: 'easyvoice',
+    // A saved preset is still "saved": the novel page shows it alone instead of
+    // listing every channel again.
+    savedDefault: !config.channelKey && hasSavedEasyVoiceConfig(),
     name: 'EasyVoice（预设）',
     maxChars: 3000,
     defaultVoice: config.voice,

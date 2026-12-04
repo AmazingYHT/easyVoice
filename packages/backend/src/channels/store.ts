@@ -121,6 +121,15 @@ function decrypt(payload: string): string {
   return plain
 }
 
+/** Reusable secret encryption for sibling stores (e.g. the saved AI config). */
+export function encryptSecret(plain: string): string {
+  return encrypt(plain)
+}
+
+export function tryDecryptSecret(payload: string): string | null {
+  return tryDecryptWith(activeSecret(), payload)
+}
+
 // ---------------------------------------------------------------------------------------
 // Store
 // ---------------------------------------------------------------------------------------

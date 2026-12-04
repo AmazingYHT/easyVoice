@@ -10,12 +10,15 @@ import {
   STATIC_DOMAIN,
 } from '../config'
 import { logger } from '../utils/logger'
-import { safeRunWithRetry } from '../utils'
+import { getLangConfig, safeRunWithRetry } from '../utils'
 import { planSpeech } from '../services/textNormalize'
-import { unitsToCast } from '../services/tts.shared'
+import { defaultVoiceFor, fetchLLMSegment, formatLlmSegments, unitsToCast } from '../services/tts.shared'
+import type { CastSegment } from '../services/tts.shared'
+import { getPrompt } from '../llm/prompt/generateSegment'
 import { generateSingleVoiceBuffer } from '../services/edge-tts.service'
 import { silentMp3 } from '../utils/mp3'
 import { getChannel } from './channels'
+import { getEasyVoiceLlm } from '../channels/easyvoice'
 import { readChapter } from './storage'
 import { synthesizeChannel } from '../channels/synthesize'
 import { splitText } from '../channels/text'
@@ -148,6 +151,66 @@ async function appendEasyVoiceChapter(
   }
 }
 
+/**
+ * AI casting (saved AI default): the LLM assigns a voice per role for each speech
+ * unit, then Edge synthesizes the pieces. Casting failures fall back to the job voice.
+ */
+async function appendAiChapter(
+  writer: Writer,
+  content: string,
+  job: NovelJob,
+  tmpOutput: string,
+  llm: { baseURL?: string; apiKey?: string; model?: string },
+  hooks: NovelJobHooks,
+  onProgress: ChapterProgress
+): Promise<void> {
+  const units = planSpeech(content)
+  const total = Math.max(1, units.length)
+  const prosody = prosodyOf(job)
+  const { lang, voiceList } = await getLangConfig(content)
+  const fallbackVoice =
+    prosody.voice && prosody.voice.includes('-') ? prosody.voice : defaultVoiceFor(lang, content)
+
+  for (let i = 0; i < units.length; i += 1) {
+    const unit = units[i]
+    if (hooks.isCancelled()) throw new NovelJobCancelled()
+    if (unit.type === 'break') {
+      await writer.write(silentMp3(unit.ms).buffer)
+    } else {
+      let cast: CastSegment[]
+      try {
+        const resp = await fetchLLMSegment(getPrompt(lang, voiceList, unit.text), llm)
+        cast = formatLlmSegments(resp?.segments || [], { voiceList, fallbackVoice })
+        if (!cast.length) throw new Error('empty casting')
+      } catch (err) {
+        logger.warn(`Novel AI casting failed, fallback voice: ${(err as Error).message}`)
+        cast = [{ text: unit.text, ...prosody }]
+      }
+      for (const seg of cast) {
+        if (hooks.isCancelled()) throw new NovelJobCancelled()
+        if (seg.silenceMs) {
+          await writer.write(silentMp3(seg.silenceMs).buffer)
+          continue
+        }
+        const buffer = await safeRunWithRetry(
+          () =>
+            generateSingleVoiceBuffer({
+              text: seg.text,
+              voice: seg.voice,
+              rate: seg.rate || prosody.rate,
+              pitch: seg.pitch || prosody.pitch,
+              volume: seg.volume || prosody.volume,
+              output: tmpOutput,
+            }),
+          retryOptions
+        )
+        await writer.write(buffer)
+      }
+    }
+    await onProgress((i + 1) / total)
+  }
+}
+
 /** Custom providers (MiMo / OpenAI-compatible): plain per-chunk synthesis, no prosody/multi-voice. */
 async function appendProviderChapter(
   writer: Writer,
@@ -180,6 +243,7 @@ async function appendProviderChapter(
 export async function runNovelJob(job: NovelJob, hooks: NovelJobHooks): Promise<NovelOutput[]> {
   const channel = getChannel(job.channel)
   if (!channel) throw new Error('未知的语音渠道')
+  const aiLlm = channel.ai ? getEasyVoiceLlm() : undefined
 
   const indices = [...job.chapterIndices].sort((a, b) => a - b)
   if (!indices.length) throw new Error('未选择章节')
@@ -236,7 +300,11 @@ export async function runNovelJob(job: NovelJob, hooks: NovelJobHooks): Promise<
           const chapter = preloaded ?? (await readChapter(job.bookId, index))
           preloaded = null
           await hooks.update({ current: chapter.title })
-          if (channel.provider && channel.provider !== 'edge') {
+          if (channel.ai && aiLlm) {
+            await appendAiChapter(writer, chapter.content, job, tmpOutput, aiLlm, hooks, (fraction) =>
+              reportProgress(done, fraction)
+            )
+          } else if (channel.provider && channel.provider !== 'edge') {
             await appendProviderChapter(writer, chapter.content, channel, job, hooks, (fraction) =>
               reportProgress(done, fraction)
             )

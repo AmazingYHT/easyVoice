@@ -287,7 +287,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import NovelCover from '@/components/NovelCover.vue'
-import { useAudioConfigStore } from '@/stores/audioConfig'
 import {
   addNovelOutputDir,
   cancelJob,
@@ -341,7 +340,6 @@ const bookId = String(route.params.id || '')
 function backToShelf() {
   router.push({ path: '/novel', query: { ...route.query } })
 }
-const { audioConfig } = useAudioConfigStore()
 
 const loading = ref(true)
 const book = ref<BookDetail | null>(null)
@@ -388,6 +386,7 @@ const savedVoiceMode = computed(() =>
 const isVoiceSelectable = computed(() => {
   const channel = currentChannel.value
   if (!channel) return false
+  if (channel.ai) return false
   if (isEdgeChannel.value) return true
   return channel.provider !== 'mimo' || (channel.voiceMode || 'voice') === 'voice'
 })
@@ -400,6 +399,11 @@ const channelConfigRows = computed(() => {
   const channel = currentChannel.value
   if (!channel || isVoiceSelectable.value) return []
   const rows: { label: string; value: string }[] = []
+  if (channel.ai) {
+    rows.push({ label: '合成模式', value: 'AI 推荐分角' })
+    rows.push({ label: '说明', value: '由 AI 按角色 / 旁白自动分配音色与语速' })
+    return rows
+  }
   if (channel.sourceName) rows.push({ label: '默认渠道', value: channel.sourceName })
   if (channel.provider === 'mimo') {
     const modeLabel = { voice: '基础音色', clone: '声音克隆', design: '声音设计' }[savedVoiceMode.value]
@@ -495,14 +499,10 @@ async function loadBook() {
 async function loadChannels() {
   try {
     channels.value = await getChannels()
-    // Follow the generate page: a saved default channel is used directly; otherwise
-    // start from the channel last selected there (e.g. a MiMo voice/clone/design config).
-    const lastKey = audioConfig.voiceMode.startsWith('channel:')
-      ? audioConfig.voiceMode.slice('channel:'.length)
-      : ''
-    const lastChannel = lastKey ? visibleChannels.value.find((item) => item.key === lastKey) : undefined
-    channelKey.value = lastChannel?.key ?? 'easyvoice'
-    applyChannelDefaults(lastChannel ?? currentChannel.value)
+    // Without a saved default the preset is the starting point; the generate page's
+    // last channel choice must not leak in here.
+    channelKey.value = 'easyvoice'
+    applyChannelDefaults(currentChannel.value)
   } catch (err) {
     ElMessage.error((err as Error).message)
   }
@@ -849,8 +849,15 @@ onBeforeUnmount(() => {
   color: var(--ev-text-muted, #9ca3af);
 }
 .channel-static {
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 15px;
   font-size: 14px;
-  color: var(--ev-text, #e5e7eb);
+  line-height: 1;
+  color: var(--el-text-color-regular);
+  background: var(--el-fill-color-blank);
+  border: 1px solid var(--el-border-color);
+  border-radius: var(--el-border-radius-base);
 }
 .channel-config-summary {
   display: flex;

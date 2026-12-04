@@ -86,6 +86,34 @@
       API Key 在服务端加密保存，页面不再回显；生成时由服务端取出调用对应渠道。
     </p>
 
+    <div class="section-title">音频存储</div>
+    <div class="channel-list">
+      <div class="channel-card">
+        <div class="channel-main">
+          <div class="channel-name">生成音频</div>
+          <div class="channel-meta">
+            共 {{ formatSize(audioStorage.bytes) }} · {{ audioStorage.files }} 个文件（试听 / 生成的
+            mp3、字幕与分段临时文件；分段缓存保留）
+          </div>
+        </div>
+        <div class="channel-actions">
+          <el-button text size="small" :loading="storageLoading" @click="loadAudioStorage">
+            刷新
+          </el-button>
+          <el-button
+            text
+            size="small"
+            class="ev-danger-text"
+            :disabled="!audioStorage.files"
+            :loading="clearingAudio"
+            @click="clearAudio"
+          >
+            清理
+          </el-button>
+        </div>
+      </div>
+    </div>
+
     <el-dialog
       v-model="dialogVisible"
       :title="dialogTitle"
@@ -197,6 +225,7 @@ import {
   type ChannelTestInput,
   type ChannelVoice,
 } from '@/api/channels'
+import { clearAudioStorage, getAudioStorage } from '@/api/audio'
 
 const PROVIDER_INFO: Record<
   ChannelProvider,
@@ -484,7 +513,54 @@ const remove = async (channel: ChannelPublic) => {
   }
 }
 
-onMounted(load)
+const audioStorage = reactive({ files: 0, bytes: 0 })
+const storageLoading = ref(false)
+const clearingAudio = ref(false)
+
+const formatSize = (bytes: number) => {
+  if (!bytes) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB']
+  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
+  return `${(bytes / 1024 ** i).toFixed(1)} ${units[i]}`
+}
+
+const loadAudioStorage = async () => {
+  storageLoading.value = true
+  try {
+    Object.assign(audioStorage, await getAudioStorage())
+  } catch (err) {
+    ElMessage.error((err as Error).message)
+  } finally {
+    storageLoading.value = false
+  }
+}
+
+const clearAudio = async () => {
+  try {
+    await ElMessageBox.confirm(
+      '将删除 audio 目录下所有试听 / 生成的 mp3、字幕与分段临时文件（保留分段缓存），删除后不可恢复。生成任务进行中请勿清理。',
+      '清理生成音频',
+      { confirmButtonText: '清理', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
+  clearingAudio.value = true
+  try {
+    const removed = await clearAudioStorage()
+    ElMessage.success(`已清理 ${removed.files} 个文件，释放 ${formatSize(removed.bytes)}`)
+    await loadAudioStorage()
+  } catch (err) {
+    ElMessage.error((err as Error).message)
+  } finally {
+    clearingAudio.value = false
+  }
+}
+
+onMounted(() => {
+  load()
+  loadAudioStorage()
+})
 </script>
 
 <style scoped lang="less">

@@ -176,7 +176,7 @@
 
           <div v-else-if="audioConfig.voiceMode === 'ai'" class="ai-settings">
             <p class="ai-help">
-              用大模型按角色 / 旁白自动分配音色与语速，兼容 OpenAI Chat Completions。密钥只保存在本机浏览器，生成时随请求交给 EasyVoice 服务端去调用该 API，服务端不会保存。AI 推荐仅用于当前页生成，不参与「保存为默认」和小说转有声。
+              用大模型按角色 / 旁白自动分配音色与语速，兼容 OpenAI Chat Completions。密钥只保存在本机浏览器；点「保存为默认」后配置会写入服务端（密钥加密保存），供「小说转有声」后台分角使用。
             </p>
             <div v-if="serverLlm.available" class="server-llm">
               <span class="server-llm-dot" />
@@ -211,6 +211,21 @@
                 />
               </el-form-item>
             </el-form>
+
+            <div class="channel-save-row">
+              <el-button
+                size="small"
+                plain
+                type="primary"
+                :loading="savingEasyVoice"
+                @click="saveAiDefaults"
+              >
+                保存为默认
+              </el-button>
+              <span class="channel-save-hint">
+                保存后，「小说转有声」会用这套 AI 配置自动分角（密钥加密保存）
+              </span>
+            </div>
           </div>
 
           <div v-else-if="activeChannel" class="channel-settings">
@@ -731,8 +746,37 @@ const saveEasyVoiceDefaults = async () => {
       volume: formatVolume(audioConfig.volume),
       pitch: formatPitch(audioConfig.pitch),
       channelKey: null,
+      voiceMode: 'preset',
     })
     ElMessage.success('已保存为默认，小说转有声的内置渠道已更新')
+  } catch (err) {
+    ElMessage.error((err as Error).message)
+  } finally {
+    savingEasyVoice.value = false
+  }
+}
+
+const saveAiDefaults = async () => {
+  if (!usingServerLlm.value && !audioConfig.openaiKey.trim()) {
+    ElMessage.warning('请先填写 API Key，或使用服务器已配置的 AI')
+    return
+  }
+  savingEasyVoice.value = true
+  try {
+    await saveEasyVoiceConfig({
+      voice: audioConfig.selectedVoice,
+      rate: formatRate(audioConfig.rate),
+      volume: formatVolume(audioConfig.volume),
+      pitch: formatPitch(audioConfig.pitch),
+      channelKey: null,
+      voiceMode: 'ai',
+      llm: {
+        baseUrl: usingServerLlm.value ? '' : audioConfig.openaiBaseUrl.trim(),
+        model: audioConfig.openaiModel.trim(),
+        apiKey: audioConfig.openaiKey.trim(),
+      },
+    })
+    ElMessage.success('已保存为默认，小说转有声将用 AI 自动分角')
   } catch (err) {
     ElMessage.error((err as Error).message)
   } finally {

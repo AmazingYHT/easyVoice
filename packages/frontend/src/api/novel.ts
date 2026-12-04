@@ -116,6 +116,8 @@ export interface NovelChannel {
   /** MiMo only: saved synthesis mode shared with the generate page */
   voiceMode?: 'voice' | 'clone' | 'design'
   voiceDescription?: string
+  /** built-in EasyVoice saved with the AI casting default */
+  ai?: boolean
   /** channel-level style instruction (custom channels) */
   instruction?: string
 }

@@ -114,9 +114,13 @@ export function listChannelsHandler(_req: Request, res: Response): void {
   })
 }
 
-export function saveEasyVoiceHandler(req: Request, res: Response): void {
+export async function saveEasyVoiceHandler(req: Request, res: Response): Promise<void> {
   try {
-    ok(res, saveEasyVoiceConfig(req.body || {}))
+    const body = req.body || {}
+    const llmBaseUrl = typeof body?.llm?.baseUrl === 'string' ? body.llm.baseUrl.trim() : ''
+    if (llmBaseUrl) await assertSafeOpenaiBaseUrlResolved(llmBaseUrl, policyFromEnv())
+    const { llm: _llm, ...saved } = saveEasyVoiceConfig(body)
+    ok(res, saved)
   } catch (err) {
     fail(res, err)
   }

@@ -41,6 +41,9 @@ export interface EasyVoiceConfigInput {
   volume?: string
   /** null/empty clears the delegation and falls back to built-in Edge */
   channelKey?: string | null
+  /** 'ai' saves the LLM casting default; 'preset' clears it */
+  voiceMode?: 'preset' | 'ai'
+  llm?: { baseUrl?: string; model?: string; apiKey?: string }
 }
 
 export interface ChannelPublic {
@@ -138,7 +141,7 @@ export const updateChannel = (key: string, input: ChannelInput) =>
   request<ChannelPublic>(() => api.put(`/${key}`, input))
 
 export const saveEasyVoiceConfig = (input: EasyVoiceConfigInput) =>
-  request<{ voice: string; rate: string; pitch: string; volume: string; channelKey?: string }>(() =>
+  request<{ voice: string; rate: string; pitch: string; volume: string; channelKey?: string; voiceMode?: 'ai' }>(() =>
     api.put('/builtin/easyvoice', input)
   )
 

@@ -143,6 +143,8 @@ export interface NovelChannelConfig {
   voiceMode?: 'voice' | 'clone' | 'design'
   /** MiMo only: saved voice design description */
   voiceDescription?: string
+  /** built-in EasyVoice saved with the AI casting default (LLM assigns voices per role) */
+  ai?: boolean
 }
 
 export type NovelJobStatus =
