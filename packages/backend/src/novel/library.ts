@@ -145,6 +145,11 @@ export async function getLibraryInfo(): Promise<LibraryInfo> {
   return toInfo(await readState(), await listIndexedBooks())
 }
 
+/** Resolved scan roots, the default library directory first. */
+export async function listLibrarySources(): Promise<string[]> {
+  return (await readState()).sources
+}
+
 function normalizeInput(raw: unknown): string {
   const input = String(raw ?? '').trim().replace(/^["']|["']$/g, '')
   if (!input) throw new Error('请输入目录路径')

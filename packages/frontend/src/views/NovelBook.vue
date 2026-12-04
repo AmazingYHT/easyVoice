@@ -1,10 +1,10 @@
 <template>
   <div v-loading="loading" class="book-page">
-    <el-button text class="back" @click="router.push('/novel')">← 返回书架</el-button>
+    <el-button text class="back" @click="backToShelf">← 返回书架</el-button>
 
     <el-result v-if="!loading && !book" icon="warning" title="书籍不存在" sub-title="它可能已从书架移除">
       <template #extra>
-        <el-button type="primary" @click="router.push('/novel')">返回书架</el-button>
+        <el-button type="primary" @click="backToShelf">返回书架</el-button>
       </template>
     </el-result>
 
@@ -335,6 +335,11 @@ const STATUS_TYPE: Record<NovelJobStatus, '' | 'success' | 'info' | 'warning' | 
 const route = useRoute()
 const router = useRouter()
 const bookId = String(route.params.id || '')
+
+// 从书架进入时带着书架状态（页码/目录/搜索词），返回时原样带回
+function backToShelf() {
+  router.push({ path: '/novel', query: { ...route.query } })
+}
 const { audioConfig } = useAudioConfigStore()
 
 const loading = ref(true)
@@ -693,7 +698,7 @@ async function removeBook() {
   try {
     await deleteBook(book.value.id)
     ElMessage.success('已移除')
-    router.push('/novel')
+    backToShelf()
   } catch (err) {
     ElMessage.error((err as Error).message)
   }

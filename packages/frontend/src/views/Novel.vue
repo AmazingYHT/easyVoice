@@ -24,6 +24,14 @@
       <el-input v-model="keyword" class="search" placeholder="搜索书名、作者或文件夹" clearable />
       <span class="hint">{{ countHint }}</span>
       <span class="spacer" />
+      <el-radio-group v-model="viewMode" size="small" class="view-toggle" aria-label="切换书架视图">
+        <el-radio-button value="grid" title="平铺视图">
+          <el-icon><Grid /></el-icon>
+        </el-radio-button>
+        <el-radio-button value="list" title="详细信息">
+          <el-icon><List /></el-icon>
+        </el-radio-button>
+      </el-radio-group>
       <el-button text type="danger" :disabled="!totalAll" :loading="clearing" @click="clearAllBooks">
         清空书架
       </el-button>
@@ -48,66 +56,177 @@
       <el-button text type="danger" :loading="scanState?.cancelling" @click="stopScan">停止</el-button>
     </div>
 
-    <nav v-if="!searchActive && folderPath.length" class="crumbs">
-      <a class="crumb" @click="goTo([])">全部</a>
-      <template v-for="(segment, index) in folderPath" :key="index">
+    <nav v-if="!searchActive && (shelfKey || folderPath.length)" class="crumbs">
+      <a class="crumb" @click="goRoot">全部书架</a>
+      <template v-if="shelfKey">
         <span class="crumb-sep">/</span>
-        <a v-if="index < folderPath.length - 1" class="crumb" @click="goTo(folderPath.slice(0, index + 1))">
-          {{ segment }}
-        </a>
-        <span v-else class="crumb current">{{ segment }}</span>
+        <a v-if="folderPath.length" class="crumb" @click="goTo([])">{{ currentShelfName }}</a>
+        <span v-else class="crumb current">{{ currentShelfName }}</span>
+        <template v-for="(segment, index) in folderPath" :key="index">
+          <span class="crumb-sep">/</span>
+          <a v-if="index < folderPath.length - 1" class="crumb" @click="goTo(folderPath.slice(0, index + 1))">
+            {{ segment }}
+          </a>
+          <span v-else class="crumb current">{{ segment }}</span>
+        </template>
       </template>
     </nav>
 
-    <div v-loading="booksLoading || clearing" class="shelf">
-      <div v-if="!folders.length && !pageBooks.length" class="empty">
+    <div v-loading="booksLoading || clearing" :class="viewMode === 'grid' ? 'shelf' : 'shelf-list'">
+      <div v-if="viewEmpty" class="empty">
         <p>{{ emptyText }}</p>
         <el-button v-if="!totalAll" type="primary" plain @click="openScanDialog">扫描本地书籍</el-button>
-        <el-button v-else-if="folderPath.length" text @click="goTo([])">返回全部</el-button>
+        <el-button v-else-if="shelfKey" text @click="goRoot">返回全部书架</el-button>
       </div>
 
-      <div
-        v-for="folder in folders"
-        :key="`folder:${folder.name}`"
-        class="book-card folder-card"
-        :class="{ 'archive-card': isArchiveFolder(folder.name) }"
-        @click="enterFolder(folder.name)"
-      >
-        <div class="folder-face">
-          <el-icon :size="46"><Box v-if="isArchiveFolder(folder.name)" /><Folder v-else /></el-icon>
-          <span v-if="isArchiveFolder(folder.name)" class="archive-tag">
-            {{ folder.name.split('.').pop()?.toUpperCase() }}
-          </span>
-        </div>
-        <div class="book-info">
-          <div class="book-name" :title="folder.name">{{ folder.name }}</div>
-          <div class="book-sub">{{ folder.count }} 本</div>
-        </div>
-      </div>
-
-      <div v-for="book in pageBooks" :key="book.id" class="book-card" @click="openBook(book)">
-        <div class="cover-wrap">
-          <NovelCover :seed="book.id" :title="book.title" :author="book.author" />
-          <span class="source-tag">{{ book.source === 'scan' ? '本地' : '导入' }}</span>
-          <el-dropdown trigger="click" class="book-menu" @command="(cmd: string) => handleCommand(cmd, book)">
-            <el-button class="menu-btn" text size="small" @click.stop>⋯</el-button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="open">打开</el-dropdown-item>
-                <el-dropdown-item command="remove" divided>从书架移除</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-        </div>
-        <div class="book-info">
-          <div class="book-name" :title="book.title">{{ book.title }}</div>
-          <div class="book-sub">{{ book.author || '未知作者' }}</div>
-          <div class="book-meta">
-            {{ book.chapterCount }} 章 · {{ formatChars(book.charCount) }}
-            <span class="book-format">{{ formatLabel(book) }}</span>
+      <template v-if="viewMode === 'grid'">
+        <div
+          v-for="shelf in rootShelves"
+          :key="`shelf:${shelf.key}`"
+          class="book-card folder-card shelf-card"
+          @click="enterShelf(shelf)"
+        >
+          <div class="folder-face">
+            <el-icon :size="46"><UploadFilled v-if="shelf.kind === 'upload'" /><Collection v-else /></el-icon>
+            <span v-if="shelf.isDefault" class="archive-tag">默认</span>
+          </div>
+          <div class="book-info">
+            <div class="book-name" :title="shelf.path || shelf.name">{{ shelf.name }}</div>
+            <div class="book-sub">{{ shelf.count }} 本</div>
+            <div class="book-meta shelf-path" :title="shelf.path || ''">
+              {{ shelf.kind === 'upload' ? '浏览器上传与粘贴导入' : shelf.path }}
+            </div>
           </div>
         </div>
-      </div>
+
+        <div
+          v-for="folder in folders"
+          :key="`folder:${folder.name}`"
+          class="book-card folder-card"
+          :class="{ 'archive-card': isArchiveFolder(folder.name) }"
+          @click="enterFolder(folder.name)"
+        >
+          <div class="folder-face">
+            <el-icon :size="46"><Box v-if="isArchiveFolder(folder.name)" /><Folder v-else /></el-icon>
+            <span v-if="isArchiveFolder(folder.name)" class="archive-tag">
+              {{ folder.name.split('.').pop()?.toUpperCase() }}
+            </span>
+          </div>
+          <div class="book-info">
+            <div class="book-name" :title="folder.name">{{ folder.name }}</div>
+            <div class="book-sub">{{ folder.count }} 本</div>
+          </div>
+        </div>
+
+        <div v-for="book in pageBooks" :key="book.id" class="book-card" @click="openBook(book)">
+          <div class="cover-wrap">
+            <NovelCover :seed="book.id" :title="book.title" :author="book.author" />
+            <span class="source-tag">
+              {{ searchActive && book.shelfName ? book.shelfName : book.source === 'scan' ? '本地' : '导入' }}
+            </span>
+            <el-dropdown trigger="click" class="book-menu" @command="(cmd: string) => handleCommand(cmd, book)">
+              <el-button class="menu-btn" text size="small" @click.stop>⋯</el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="open">打开</el-dropdown-item>
+                  <el-dropdown-item command="remove" divided>从书架移除</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </div>
+          <div class="book-info">
+            <div class="book-name" :title="book.title">{{ book.title }}</div>
+            <div class="book-sub">{{ book.author || '未知作者' }}</div>
+            <div class="book-meta">
+              {{ book.chapterCount }} 章 · {{ formatChars(book.charCount) }}
+              <span class="book-format">{{ formatLabel(book) }}</span>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <template v-else>
+        <div class="list-head">
+          <span>名称</span>
+          <span>作者</span>
+          <span>格式</span>
+          <span>章节</span>
+          <span>字数</span>
+          <span>大小</span>
+          <span>修改时间</span>
+          <span />
+        </div>
+
+        <div
+          v-for="shelf in rootShelves"
+          :key="`list-shelf:${shelf.key}`"
+          class="list-row folder-row shelf-row"
+          @click="enterShelf(shelf)"
+        >
+          <span class="col-name">
+            <el-icon class="row-icon shelf">
+              <UploadFilled v-if="shelf.kind === 'upload'" /><Collection v-else />
+            </el-icon>
+            <span class="row-title" :title="shelf.path || shelf.name">{{ shelf.name }}</span>
+            <el-tag v-if="shelf.isDefault" size="small" class="row-tag">默认</el-tag>
+          </span>
+          <span class="col-author shelf-path" :title="shelf.path || ''">
+            {{ shelf.kind === 'upload' ? '浏览器导入' : shelf.path }}
+          </span>
+          <span>书架</span>
+          <span>{{ shelf.count }} 本</span>
+          <span class="muted">—</span>
+          <span class="muted">—</span>
+          <span class="muted">—</span>
+          <span />
+        </div>
+
+        <div
+          v-for="folder in folders"
+          :key="`list-folder:${folder.name}`"
+          class="list-row folder-row"
+          :class="{ 'archive-row': isArchiveFolder(folder.name) }"
+          @click="enterFolder(folder.name)"
+        >
+          <span class="col-name">
+            <el-icon class="row-icon"><Box v-if="isArchiveFolder(folder.name)" /><Folder v-else /></el-icon>
+            <span class="row-title" :title="folder.name">{{ folder.name }}</span>
+          </span>
+          <span class="muted">—</span>
+          <span>{{ isArchiveFolder(folder.name) ? folder.name.split('.').pop()?.toUpperCase() : '文件夹' }}</span>
+          <span>{{ folder.count }} 本</span>
+          <span class="muted">—</span>
+          <span class="muted">—</span>
+          <span class="muted">—</span>
+          <span />
+        </div>
+
+        <div v-for="book in pageBooks" :key="`list-book:${book.id}`" class="list-row" @click="openBook(book)">
+          <span class="col-name">
+            <el-icon class="row-icon book"><Document /></el-icon>
+            <span class="row-title" :title="book.title">{{ book.title }}</span>
+            <el-tag v-if="searchActive && book.shelfName" size="small" class="row-tag shelf">{{ book.shelfName }}</el-tag>
+            <el-tag v-else-if="book.source !== 'scan'" size="small" class="row-tag">导入</el-tag>
+          </span>
+          <span class="col-author" :title="book.author || ''">{{ book.author || '—' }}</span>
+          <span><span class="book-format">{{ formatLabel(book) }}</span></span>
+          <span>{{ book.chapterCount }} 章</span>
+          <span>{{ formatChars(book.charCount) }}</span>
+          <span>{{ formatBytes(book.fileSize) }}</span>
+          <span class="col-time">{{ formatTime(book.updatedAt) }}</span>
+          <span class="col-actions" @click.stop>
+            <el-dropdown trigger="click" @command="(cmd: string) => handleCommand(cmd, book)">
+              <el-button text size="small" class="row-menu">⋯</el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="open">打开</el-dropdown-item>
+                  <el-dropdown-item command="remove" divided>从书架移除</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </span>
+        </div>
+      </template>
     </div>
 
     <div v-if="totalBooks" class="pager">
@@ -272,8 +391,8 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { Box, Folder } from '@element-plus/icons-vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Box, Collection, Document, Folder, Grid, List, UploadFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadFile, UploadInstance } from 'element-plus'
 import NovelCover from '@/components/NovelCover.vue'
@@ -297,21 +416,62 @@ import {
   type LibraryInfo,
   type LibrarySource,
   type ScanTaskState,
+  type ShelfBook,
   type ShelfFolder,
+  type ShelfSource,
 } from '@/api/novel'
 
 const router = useRouter()
+const route = useRoute()
+const DEFAULT_PAGE_SIZE = 96
+const SHELF_PAGE_SIZES = [48, 96, 192]
+
+// 书架状态同步到地址栏，进阅读页再返回时能回到原来的书架、页码、目录和搜索词
+function readShelfQuery() {
+  const rawSize = Number(route.query.size)
+  const rawPage = Number(route.query.page)
+  const shelf = typeof route.query.shelf === 'string' ? route.query.shelf : ''
+  return {
+    size: SHELF_PAGE_SIZES.includes(rawSize) ? rawSize : DEFAULT_PAGE_SIZE,
+    page: Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1,
+    shelf,
+    // 旧链接只有 folder 没有 shelf，已无法定位到具体书库，回到书架首页
+    folder: shelf && typeof route.query.folder === 'string' ? route.query.folder.split('/').filter(Boolean) : [],
+    keyword: typeof route.query.q === 'string' ? route.query.q : '',
+  }
+}
+const shelfQueryInit = readShelfQuery()
+
 const uploadRef = ref<UploadInstance>()
-const pageBooks = ref<BookSummary[]>([])
+const pageBooks = ref<ShelfBook[]>([])
 const folders = ref<ShelfFolder[]>([])
+const shelves = ref<ShelfSource[]>([])
+const shelfKey = ref(shelfQueryInit.shelf)
 const totalBooks = ref(0)
 const scopeBooks = ref(0)
 const totalAll = ref(0)
 const booksLoading = ref(false)
 const clearing = ref(false)
-const keyword = ref('')
-const pageSize = ref(96)
-const currentPage = ref(1)
+const keyword = ref(shelfQueryInit.keyword)
+const pageSize = ref(shelfQueryInit.size)
+const currentPage = ref(shelfQueryInit.page)
+
+const SHELF_VIEW_KEY = 'easyvoice.novel.shelf-view'
+function readShelfView(): string {
+  try {
+    return localStorage.getItem(SHELF_VIEW_KEY) === 'list' ? 'list' : 'grid'
+  } catch {
+    return 'grid'
+  }
+}
+const viewMode = ref<string>(readShelfView())
+watch(viewMode, (mode) => {
+  try {
+    localStorage.setItem(SHELF_VIEW_KEY, mode)
+  } catch {
+    // 隐私模式等场景下忽略写入失败，只影响记忆功能
+  }
+})
 
 const scanDialog = ref(false)
 const scanState = ref<ScanTaskState | null>(null)
@@ -362,7 +522,7 @@ const pasteTitle = ref('')
 const pasteText = ref('')
 const pasteLoading = ref(false)
 
-const folderPath = ref<string[]>([])
+const folderPath = ref<string[]>(shelfQueryInit.folder)
 const searchActive = computed(() => keyword.value.trim().length > 0)
 const isArchiveFolder = (name: string) => /\.(zip|rar)$/i.test(name)
 
@@ -372,12 +532,29 @@ function scheduleLoad(delay = 200) {
   loadTimer = setTimeout(() => void loadBooks(), delay)
 }
 
-watch([keyword, folderPath, pageSize], () => {
+watch([keyword, shelfKey, folderPath, pageSize], () => {
   if (currentPage.value !== 1) currentPage.value = 1
   else scheduleLoad()
 })
 
 watch(currentPage, () => scheduleLoad())
+
+function currentShelfQuery(): Record<string, string> {
+  const query: Record<string, string> = {}
+  if (shelfKey.value) query.shelf = shelfKey.value
+  if (folderPath.value.length) query.folder = folderPath.value.join('/')
+  const q = keyword.value.trim()
+  if (q) query.q = q
+  if (currentPage.value > 1) query.page = String(currentPage.value)
+  if (pageSize.value !== DEFAULT_PAGE_SIZE) query.size = String(pageSize.value)
+  return query
+}
+
+// 用 replace 同步地址栏，不往历史记录里堆翻页中间态
+watch([keyword, shelfKey, folderPath, pageSize, currentPage], () => {
+  const target = router.resolve({ path: '/novel', query: currentShelfQuery() })
+  if (target.fullPath !== route.fullPath) void router.replace(target)
+})
 
 watch(
   () => totalBooks.value,
@@ -399,15 +576,38 @@ watch(
   }
 )
 
-const countHint = computed(() =>
-  searchActive.value ? `找到 ${totalBooks.value} 本` : `共 ${scopeBooks.value} 本`
-)
+const currentShelf = computed(() => shelves.value.find((shelf) => shelf.key === shelfKey.value) || null)
+const currentShelfName = computed(() => currentShelf.value?.name || '书架')
+/** 书架首页只展示书架卡片；搜索时按书籍结果平铺 */
+const rootShelves = computed(() => (!shelfKey.value && !searchActive.value ? shelves.value : []))
+
+const countHint = computed(() => {
+  if (searchActive.value) return `找到 ${totalBooks.value} 本`
+  if (shelfKey.value) return `共 ${scopeBooks.value} 本`
+  return `${totalBooks.value} 个书架 · 共 ${totalAll.value} 本`
+})
 
 const emptyText = computed(() => {
   if (searchActive.value) return '没有匹配的书籍'
-  if (folderPath.value.length) return '该文件夹下没有书籍'
+  if (shelfKey.value) return currentShelf.value?.kind === 'upload' ? '还没有导入的书' : '该书架下没有书籍'
   return '书架还是空的'
 })
+
+const viewEmpty = computed(() => {
+  if (searchActive.value) return !pageBooks.value.length
+  if (!shelfKey.value) return !shelves.value.length
+  return !folders.value.length && !pageBooks.value.length
+})
+
+function enterShelf(shelf: ShelfSource) {
+  shelfKey.value = shelf.key
+  folderPath.value = []
+}
+
+function goRoot() {
+  shelfKey.value = ''
+  folderPath.value = []
+}
 
 function enterFolder(name: string) {
   folderPath.value = [...folderPath.value, name]
@@ -418,6 +618,20 @@ function goTo(path: string[]) {
 }
 
 const formatChars = (chars: number) => (chars >= 10000 ? `${(chars / 10000).toFixed(1)} 万字` : `${chars} 字`)
+const formatBytes = (size: number) => {
+  if (!size || size < 0) return '—'
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(0)} KB`
+  if (size < 1024 * 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} MB`
+  return `${(size / 1024 / 1024 / 1024).toFixed(2)} GB`
+}
+const formatTime = (value: string) => {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  const pad = (part: number) => String(part).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
 /** Archive members show container + inner format, e.g. "ZIP · TXT". */
 const formatLabel = (book: { format?: BookFormat; archivePath?: string }) => {
   const inner = (book.format || 'txt').toUpperCase()
@@ -433,6 +647,7 @@ async function loadBooks() {
   booksLoading.value = true
   try {
     const page = await listShelfPage({
+      shelf: shelfKey.value || undefined,
       folder: folderPath.value.join('/'),
       q: keyword.value.trim() || undefined,
       offset: (currentPage.value - 1) * pageSize.value,
@@ -441,9 +656,16 @@ async function loadBooks() {
     if (token !== loadToken) return
     pageBooks.value = page.items
     folders.value = page.folders
+    shelves.value = page.shelves
     totalBooks.value = page.total
     scopeBooks.value = page.scopeBooks
     totalAll.value = page.totalAll
+    // 书架目录已不存在（例如在「本地书库」里移除了该目录）时回到书架首页
+    if (!searchActive.value && shelfKey.value && !page.shelves.some((shelf) => shelf.key === shelfKey.value)) {
+      shelfKey.value = ''
+      folderPath.value = []
+      currentPage.value = 1
+    }
   } catch (err) {
     if (token === loadToken) ElMessage.error((err as Error).message)
   } finally {
@@ -460,7 +682,8 @@ async function loadLibrary() {
 }
 
 function openBook(book: BookSummary) {
-  router.push(`/novel/${book.id}`)
+  // 带上书架状态，阅读页「返回书架」才能回到同一页
+  router.push({ path: `/novel/${book.id}`, query: currentShelfQuery() })
 }
 
 async function openScanDialog() {
@@ -700,10 +923,11 @@ async function clearAllBooks() {
     totalBooks.value = 0
     scopeBooks.value = 0
     totalAll.value = 0
+    shelfKey.value = ''
     folderPath.value = []
     keyword.value = ''
     currentPage.value = 1
-    await loadLibrary()
+    await Promise.all([loadBooks(), loadLibrary()])
     ElMessage.success(`已清空书架（${removed} 本）`)
   } catch (err) {
     ElMessage.error((err as Error).message)
@@ -880,6 +1104,7 @@ onBeforeUnmount(() => {
 .toolbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 18px;
 }
@@ -892,6 +1117,13 @@ onBeforeUnmount(() => {
 }
 .spacer {
   flex: 1;
+}
+.view-toggle {
+  :deep(.el-radio-button__inner) {
+    display: flex;
+    align-items: center;
+    padding: 6px 10px;
+  }
 }
 .crumbs {
   display: flex;
@@ -937,6 +1169,95 @@ onBeforeUnmount(() => {
     margin: 0 0 14px;
   }
 }
+.shelf-list {
+  min-height: 200px;
+  border: 1px solid var(--ev-border, #e8e8e8);
+  border-radius: var(--ev-radius, 10px);
+  overflow: hidden;
+  background: var(--ev-panel, #fff);
+}
+.list-head,
+.list-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr) 88px 72px 88px 88px 132px 44px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+}
+.list-head {
+  height: 40px;
+  font-size: 12px;
+  color: var(--ev-muted, #6b6b6b);
+  background: #fafafa;
+  border-bottom: 1px solid var(--ev-border, #e8e8e8);
+  user-select: none;
+}
+.list-row {
+  height: 46px;
+  font-size: 13.5px;
+  border-bottom: 1px solid var(--ev-border, #e8e8e8);
+  cursor: pointer;
+
+  &:last-child {
+    border-bottom: none;
+  }
+  &:hover {
+    background: rgba(64, 159, 255, 0.06);
+  }
+  .col-name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .row-icon {
+    flex: none;
+    color: #e6a23c;
+  }
+  .row-icon.book {
+    color: var(--ev-text-muted, #9ca3af);
+  }
+  .row-icon.shelf {
+    color: #4a6fd4;
+  }
+  .row-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .muted {
+    color: var(--ev-text-muted, #c0c4cc);
+  }
+  .book-format {
+    margin-left: 0;
+  }
+  .col-author {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ev-text-2, #3a3a3a);
+  }
+  .col-time {
+    color: var(--ev-muted, #6b6b6b);
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .row-menu {
+    padding: 2px 6px;
+  }
+}
+.list-row.folder-row {
+  .row-title {
+    font-weight: 500;
+  }
+  &.archive-row .row-icon {
+    color: #4a6fd4;
+  }
+}
+.row-tag {
+  flex: none;
+  transform: scale(0.9);
+}
 .book-card {
   cursor: pointer;
   transition: transform 0.18s ease;
@@ -968,6 +1289,9 @@ onBeforeUnmount(() => {
 }
 .archive-card .folder-face {
   background: linear-gradient(150deg, hsl(210 62% 56%) 0%, hsl(228 58% 40%) 100%);
+}
+.shelf-card .folder-face {
+  background: linear-gradient(150deg, hsl(196 58% 50%) 0%, hsl(224 52% 38%) 100%);
 }
 .archive-tag {
   position: absolute;
@@ -1031,6 +1355,11 @@ onBeforeUnmount(() => {
   margin-top: 2px;
   font-size: 12px;
   color: var(--ev-text-muted, #9ca3af);
+}
+.book-meta.shelf-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .book-format {
   display: inline-block;
@@ -1224,6 +1553,34 @@ onBeforeUnmount(() => {
 .restore-count {
   font-size: 12px;
   color: var(--ev-text-muted, #6b7280);
+}
+@media (max-width: 900px) {
+  .list-head,
+  .list-row {
+    grid-template-columns: minmax(0, 2fr) 76px 84px 110px 40px;
+  }
+  .list-head span:nth-child(2),
+  .list-head span:nth-child(5),
+  .list-head span:nth-child(6),
+  .list-row > span:nth-child(2),
+  .list-row > span:nth-child(5),
+  .list-row > span:nth-child(6) {
+    display: none;
+  }
+}
+@media (max-width: 620px) {
+  .list-head,
+  .list-row {
+    grid-template-columns: minmax(0, 1fr) 76px 40px;
+    padding: 0 10px;
+    gap: 8px;
+  }
+  .list-head span:nth-child(3),
+  .list-head span:nth-child(7),
+  .list-row > span:nth-child(3),
+  .list-row > span:nth-child(7) {
+    display: none;
+  }
 }
 @media (max-width: 768px) {
   .novel-page {

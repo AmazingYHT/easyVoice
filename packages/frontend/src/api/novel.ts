@@ -233,18 +233,37 @@ export interface ShelfFolder {
   count: number
 }
 
+export interface ShelfSource {
+  /** absolute scan root, or the virtual key for uploads / leftovers */
+  key: string
+  name: string
+  path?: string
+  count: number
+  isDefault?: boolean
+  kind: 'library' | 'upload' | 'other'
+}
+
+export type ShelfBook = BookSummary & { shelfKey?: string; shelfName?: string }
+
 export interface ShelfPage {
-  items: BookSummary[]
-  /** folders + books in the current view (the pagination total) */
+  items: ShelfBook[]
+  /** shelves when browsing the home page, folders + books inside one shelf */
+  folders: ShelfFolder[]
+  shelves: ShelfSource[]
+  /** shelves (home page) or folders + books (inside a shelf) — the pagination total */
   total: number
   /** books inside the current view (a folder counts every book below it) */
   scopeBooks: number
-  folders: ShelfFolder[]
   totalAll: number
 }
 
-export const listShelfPage = (params: { folder?: string; q?: string; offset: number; limit: number }) =>
-  request<ShelfPage>(() => api.get('/books/shelf', { params }))
+export const listShelfPage = (params: {
+  shelf?: string
+  folder?: string
+  q?: string
+  offset: number
+  limit: number
+}) => request<ShelfPage>(() => api.get('/books/shelf', { params }))
 
 export const createBook = (title: string, text: string) =>
   request<BookSummary>(() => api.post('/books', { title, text }))

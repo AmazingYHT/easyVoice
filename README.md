@@ -140,6 +140,9 @@ docker compose -f docker-compose.build.yml up -d --build
   ```
 
   直接用 `docker build` 时传 `--build-arg NPM_REGISTRY=...`；服务器需要走代理时，请为 Docker daemon 配置代理，或传 `--build-arg HTTPS_PROXY=...`。
+- 基础镜像固定为 `node:24.23.0-alpine3.24`（Node 24 LTS），不再使用滚动 tag，避免不同时间构建出的镜像体积/行为漂移。升级时改 [Dockerfile](./Dockerfile) 里两处 `FROM`，新版本从 [docker-library/official-images 的 library/node](https://github.com/docker-library/official-images/blob/master/library/node) 里挑 `24.x.y-alpine3.xx`；需要绝对可复现时可再追加 `@sha256:<digest>` 固定镜像摘要。
+- 最终镜像**不再在容器里跑 `pnpm install`**：构建阶段用 `pnpm deploy` 按 `pnpm-lock.yaml` 生成纯生产依赖目录再拷入。同一 commit 重复构建的依赖版本一致（此前运行时安装不按 lockfile 走，会随构建日期漂移），镜像也不再下载 pnpm。
+- 想保留回滚点：每次构建成功后给镜像打一个带日期的 tag，例如 `docker tag easyvoice:latest easyvoice:0.0.23-20261204`；新版本有问题时把 compose/面板里的镜像名改回旧 tag 重建即可。
 - 如果你不使用本仓库的 `docker-compose.build.yml`，而是自己写 compose 引用本地构建的镜像，必须关掉拉取策略，否则会报 `pull access denied for easyvoice`：
 
   ```yaml
@@ -153,7 +156,7 @@ docker compose -f docker-compose.build.yml up -d --build
 - 两个 compose 文件使用同一个容器名 `easyvoice`，切换方式时容器会被自动重建，**请勿同时启动**；数据卷不变，切换不会丢失渠道配置。
 - 只装了独立 `docker-compose` 命令的机器，把上面的 `docker compose` 换成 `docker-compose` 即可。
 
-### 2. 本地运行项目（需要 Node.js 20 及以上，参考：[安装 Node.js](https://zhuanlan.zhihu.com/p/442215189)）
+### 2. 本地运行项目（需要 Node.js 20 及以上，推荐 24 LTS；参考：[安装 Node.js](https://zhuanlan.zhihu.com/p/442215189)）
 
 ```bash
 # 开启/安装 pnpm

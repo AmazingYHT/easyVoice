@@ -96,6 +96,7 @@ export async function shelfHandler(req: Request, res: Response): Promise<void> {
     ok(
       res,
       await queryShelf({
+        shelf: typeof req.query.shelf === 'string' ? req.query.shelf : undefined,
         folder: typeof req.query.folder === 'string' ? req.query.folder : undefined,
         q: typeof req.query.q === 'string' ? req.query.q : undefined,
         offset: Number.isFinite(offset) ? offset : 0,
