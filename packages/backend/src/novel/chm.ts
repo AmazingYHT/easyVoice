@@ -1,3 +1,4 @@
+import fs from 'fs/promises'
 import { cleanNovelText, splitChapters } from './chapter'
 import { CHAPTER_TITLE, xhtmlToText } from './epub'
 import { decodeTextBuffer } from './storage'
@@ -12,6 +13,8 @@ const TEXT_PATH = /\.txt$/i
 // only ship navigation HTML shells; pick the text when it carries the bulk.
 const TEXT_MODE_MIN_FILES = 2
 const TEXT_MODE_MIN_BYTES = 4096
+// Plain text renamed to .chm is decoded whole; real ITSF archives are read on demand.
+const MAX_FALLBACK_SIZE = 50 * 1024 * 1024
 
 export function looksLikeChmFile(buffer: Buffer): boolean {
   return buffer.length >= 4 && buffer.toString('latin1', 0, 4) === 'ITSF'
@@ -120,12 +123,10 @@ function firstLineOf(text: string): string | undefined {
   return undefined
 }
 
-export async function extractChmText(
-  buffer: Buffer
-): Promise<{ text: string; title?: string }> {
-  const { ChmFile, ChmEnumerateFlags, chmReaderFromBuffer, parseSystemInfo, parseToc } =
-    await loadChmlib()
-  const chm = await ChmFile.open(chmReaderFromBuffer(new Uint8Array(buffer)))
+type ChmInstance = import('chmlib-ts', { with: { 'resolution-mode': 'import' } }).ChmFile
+
+async function readChm(chm: ChmInstance, lib: Chmlib): Promise<{ text: string; title?: string }> {
+  const { ChmEnumerateFlags, parseSystemInfo, parseToc } = lib
   try {
     const systemRaw = await chm.getSystemRaw()
     const system = systemRaw ? parseSystemInfo(systemRaw) : undefined
@@ -221,4 +222,37 @@ export async function extractChmText(
   } finally {
     chm.close()
   }
+}
+
+export async function extractChmText(buffer: Buffer): Promise<{ text: string; title?: string }> {
+  const lib = await loadChmlib()
+  const chm = await lib.ChmFile.open(lib.chmReaderFromBuffer(new Uint8Array(buffer)))
+  return readChm(chm, lib)
+}
+
+async function readHead(filePath: string, length: number): Promise<Buffer> {
+  const handle = await fs.open(filePath, 'r')
+  try {
+    const buffer = Buffer.alloc(length)
+    const { bytesRead } = await handle.read(buffer, 0, length, 0)
+    return buffer.subarray(0, bytesRead)
+  } finally {
+    await handle.close()
+  }
+}
+
+/**
+ * Read a CHM straight from disk: chmlib's file reader does positional reads, so
+ * large HugeCHM novel compilations are not loaded into memory.
+ */
+export async function extractChmFile(filePath: string): Promise<{ text: string; title?: string }> {
+  const stat = await fs.stat(filePath)
+  const head = await readHead(filePath, 4)
+  if (head.length >= 4 && head.toString('latin1', 0, 4) === 'ITSF') {
+    const lib = await loadChmlib()
+    const chm = await lib.ChmFile.open(lib.chmReaderFromFile(filePath))
+    return readChm(chm, lib)
+  }
+  if (stat.size > MAX_FALLBACK_SIZE) throw new Error('文件过大，无法解析')
+  return { text: decodeTextBuffer(await fs.readFile(filePath)) }
 }

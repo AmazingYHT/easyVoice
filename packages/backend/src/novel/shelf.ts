@@ -7,6 +7,16 @@ export interface ShelfFolder {
   name: string
   /** every book below this subfolder, not only direct children */
   count: number
+  /** summed character count of every book below */
+  charCount: number
+  /** summed chapter count of every book below */
+  chapterCount: number
+  /** summed file size of every book below */
+  fileSize: number
+  /** newest addedAt among the books below */
+  addedAt: string
+  /** newest updatedAt among the books below */
+  updatedAt: string
 }
 
 /** A scan root (or the virtual upload shelf) shown on the shelf home page. */
@@ -22,11 +32,14 @@ export interface ShelfSource {
 
 export type ShelfBook = BookSummary & { shelfKey?: string; shelfName?: string }
 
+/** One card inside a shelf: a subfolder/archive container or a single book. */
+export type ShelfEntry =
+  | { kind: 'folder'; folder: ShelfFolder }
+  | { kind: 'book'; book: ShelfBook }
+
 export interface ShelfPage {
-  /** one page of book cards */
-  items: ShelfBook[]
-  /** one page of subfolder cards; folders come before books in the paging order */
-  folders: ShelfFolder[]
+  /** one page of shelf cards; folders and books share one order, default puts folders first */
+  entries: ShelfEntry[]
   /** one page of shelf cards when browsing the home page, otherwise the full shelf list */
   shelves: ShelfSource[]
   /** shelves (home page) or folders + books (inside a shelf) — the pagination total */
@@ -37,6 +50,8 @@ export interface ShelfPage {
   totalAll: number
 }
 
+export type ShelfSort = 'title' | 'author' | 'chars' | 'chapters' | 'size' | 'added' | 'updated'
+
 export interface ShelfQuery {
   /** scan root path or virtual shelf key; empty means the shelf home page */
   shelf?: string
@@ -44,10 +59,16 @@ export interface ShelfQuery {
   q?: string
   offset?: number
   limit?: number
+  /** book ordering; no value keeps the scan/import order */
+  sort?: ShelfSort
+  /** direction override; defaults: text asc, numbers and dates desc */
+  order?: 'asc' | 'desc'
 }
 
 const DEFAULT_LIMIT = 96
 const MAX_LIMIT = 500
+const SORT_FIELDS = new Set<string>(['title', 'author', 'chars', 'chapters', 'size', 'added', 'updated'])
+const collator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' })
 export const UPLOAD_SHELF = '__upload__'
 const OTHER_SHELF = '__other__'
 const UPLOAD_SHELF_NAME = '导入书籍'
@@ -116,6 +137,46 @@ async function buildRegistry(books: BookSummary[]): Promise<ShelfRegistry> {
   }
 }
 
+type RawEntry = { kind: 'folder'; folder: ShelfFolder } | { kind: 'book'; book: BookSummary }
+
+/**
+ * Order folders and books together before pagination. Folder cards use their aggregate
+ * stats, so a container ranks by the total of everything inside it. Title/author default
+ * to ascending, numeric and time fields to descending (largest/newest first). Folders have
+ * no author, so they stay last under an author sort; ties keep the default order (folders
+ * first, then scan order) so pages stay stable.
+ */
+function sortEntries(entries: RawEntry[], sort: ShelfSort, desc: boolean): RawEntry[] {
+  const dir = desc ? -1 : 1
+  const textOf = (entry: RawEntry) => {
+    if (sort === 'title') return entry.kind === 'folder' ? entry.folder.name : entry.book.title
+    return entry.kind === 'folder' ? '' : entry.book.author || ''
+  }
+  const valueOf = (entry: RawEntry) => {
+    const source = entry.kind === 'folder' ? entry.folder : entry.book
+    if (sort === 'chars') return source.charCount
+    if (sort === 'chapters') return source.chapterCount
+    if (sort === 'size') return source.fileSize
+    return Date.parse(sort === 'added' ? source.addedAt : source.updatedAt) || 0
+  }
+  return entries
+    .map((entry, index) => ({ entry, index }))
+    .sort((left, right) => {
+      let result: number
+      if (sort === 'title' || sort === 'author') {
+        const a = textOf(left.entry)
+        const b = textOf(right.entry)
+        if (!a && b) return 1
+        if (!b && a) return -1
+        result = collator.compare(a, b)
+      } else {
+        result = valueOf(left.entry) - valueOf(right.entry)
+      }
+      return result === 0 ? left.index - right.index : result * dir
+    })
+    .map((item) => item.entry)
+}
+
 /**
  * The shelf home page lists one card per scan root plus the upload shelf. Inside a shelf,
  * the folder browser and book paging only see that directory's books. A keyword always
@@ -129,12 +190,15 @@ export async function queryShelf(query: ShelfQuery = {}): Promise<ShelfPage> {
   const folder = shelfKey ? (query.folder ?? '').split(/[\\/]/).filter(Boolean) : []
   const offset = Math.max(0, Math.floor(query.offset ?? 0))
   const limit = Math.min(MAX_LIMIT, Math.max(1, Math.floor(query.limit ?? DEFAULT_LIMIT)))
+  const sort: ShelfSort | undefined = SORT_FIELDS.has(query.sort ?? '') ? (query.sort as ShelfSort) : undefined
+  const desc = query.order === 'asc' ? false : query.order === 'desc' ? true : sort !== 'title' && sort !== 'author'
 
-  const decorate = (items: BookSummary[]): ShelfBook[] =>
-    items.map((book) => {
-      const key = shelfKeyOf.get(book.id) || UPLOAD_SHELF
-      return { ...book, shelfKey: key, shelfName: shelfNameOf.get(key) }
-    })
+  const decorate = (book: BookSummary): ShelfBook => {
+    const key = shelfKeyOf.get(book.id) || UPLOAD_SHELF
+    return { ...book, shelfKey: key, shelfName: shelfNameOf.get(key) }
+  }
+  const toPublic = (entries: RawEntry[]): ShelfEntry[] =>
+    entries.map((entry) => (entry.kind === 'folder' ? entry : { kind: 'book', book: decorate(entry.book) }))
 
   if (keyword) {
     const matches = books.filter(
@@ -143,9 +207,10 @@ export async function queryShelf(query: ShelfQuery = {}): Promise<ShelfPage> {
         (book.author || '').toLowerCase().includes(keyword) ||
         (book.relPath || '').toLowerCase().includes(keyword)
     )
+    const entries = matches.map((book): RawEntry => ({ kind: 'book', book }))
+    const ordered = sort ? sortEntries(entries, sort, desc) : entries
     return {
-      items: decorate(matches.slice(offset, offset + limit)),
-      folders: [],
+      entries: toPublic(ordered.slice(offset, offset + limit)),
       shelves,
       total: matches.length,
       scopeBooks: matches.length,
@@ -155,8 +220,7 @@ export async function queryShelf(query: ShelfQuery = {}): Promise<ShelfPage> {
 
   if (!shelfKey) {
     return {
-      items: [],
-      folders: [],
+      entries: [],
       shelves: shelves.slice(offset, offset + limit),
       total: shelves.length,
       scopeBooks: books.length,
@@ -165,7 +229,7 @@ export async function queryShelf(query: ShelfQuery = {}): Promise<ShelfPage> {
   }
 
   if (!shelves.some((shelf) => shelf.key === shelfKey)) {
-    return { items: [], folders: [], shelves, total: 0, scopeBooks: 0, totalAll: books.length }
+    return { entries: [], shelves, total: 0, scopeBooks: 0, totalAll: books.length }
   }
 
   const inShelf = books.filter((book) => shelfKeyOf.get(book.id) === shelfKey)
@@ -176,29 +240,38 @@ export async function queryShelf(query: ShelfQuery = {}): Promise<ShelfPage> {
     return segments.length === folder.length + 1 && hasPrefix(segments, folder)
   })
 
-  const folderCards: ShelfFolder[] = []
+  const folderStats = new Map<string, ShelfFolder>()
   if (shelfKey !== UPLOAD_SHELF) {
-    const counts = new Map<string, number>()
     for (const book of inShelf) {
       if (book.source !== 'scan' || !book.relPath) continue
       const segments = segmentsOf(book)
       if (segments.length <= folder.length + 1 || !hasPrefix(segments, folder)) continue
-      const next = segments[folder.length]
-      counts.set(next, (counts.get(next) || 0) + 1)
+      const name = segments[folder.length]
+      let card = folderStats.get(name)
+      if (!card) {
+        card = { name, count: 0, charCount: 0, chapterCount: 0, fileSize: 0, addedAt: '', updatedAt: '' }
+        folderStats.set(name, card)
+      }
+      card.count += 1
+      card.charCount += book.charCount || 0
+      card.chapterCount += book.chapterCount || 0
+      card.fileSize += book.fileSize || 0
+      if (book.addedAt > card.addedAt) card.addedAt = book.addedAt
+      if (book.updatedAt > card.updatedAt) card.updatedAt = book.updatedAt
     }
-    for (const [name, count] of counts) folderCards.push({ name, count })
-    folderCards.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
   }
+  const folderCards = [...folderStats.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
 
-  const folderPage = folderCards.slice(offset, offset + limit)
-  const bookOffset = Math.max(0, offset - folderCards.length)
-  const bookLimit = limit - folderPage.length
+  const entries: RawEntry[] = [
+    ...folderCards.map((card): RawEntry => ({ kind: 'folder', folder: card })),
+    ...matches.map((book): RawEntry => ({ kind: 'book', book })),
+  ]
+  const ordered = sort ? sortEntries(entries, sort, desc) : entries
 
   return {
-    items: decorate(matches.slice(bookOffset, bookOffset + bookLimit)),
-    folders: folderPage,
+    entries: toPublic(ordered.slice(offset, offset + limit)),
     shelves,
-    total: folderCards.length + matches.length,
+    total: entries.length,
     scopeBooks: matches.length + folderCards.reduce((sum, card) => sum + card.count, 0),
     totalAll: books.length,
   }

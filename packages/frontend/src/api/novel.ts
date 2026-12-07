@@ -242,6 +242,12 @@ export const restoreExcludedBooks = (paths: string[]) =>
 export interface ShelfFolder {
   name: string
   count: number
+  /** summed over every book below this folder or archive */
+  charCount: number
+  chapterCount: number
+  fileSize: number
+  addedAt: string
+  updatedAt: string
 }
 
 export interface ShelfSource {
@@ -256,10 +262,14 @@ export interface ShelfSource {
 
 export type ShelfBook = BookSummary & { shelfKey?: string; shelfName?: string }
 
+export type ShelfEntry =
+  | { kind: 'folder'; folder: ShelfFolder }
+  | { kind: 'book'; book: ShelfBook }
+
 export interface ShelfPage {
-  items: ShelfBook[]
-  /** shelves when browsing the home page, folders + books inside one shelf */
-  folders: ShelfFolder[]
+  /** folders and books share one order; default puts folders first */
+  entries: ShelfEntry[]
+  /** shelves when browsing the home page */
   shelves: ShelfSource[]
   /** shelves (home page) or folders + books (inside a shelf) — the pagination total */
   total: number
@@ -268,10 +278,14 @@ export interface ShelfPage {
   totalAll: number
 }
 
+export type ShelfSort = 'title' | 'author' | 'chars' | 'chapters' | 'size' | 'added' | 'updated'
+
 export const listShelfPage = (params: {
   shelf?: string
   folder?: string
   q?: string
+  sort?: ShelfSort
+  order?: 'asc' | 'desc'
   offset: number
   limit: number
 }) => request<ShelfPage>(() => api.get('/books/shelf', { params }))

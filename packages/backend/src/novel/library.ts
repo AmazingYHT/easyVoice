@@ -26,13 +26,41 @@ import type {
 } from './types'
 
 const LIBRARY_STATE = path.join(NOVEL_DIR, 'library.json')
-const MAX_FILE_SIZE = 50 * 1024 * 1024
+const MAX_FILE_SIZE = 60 * 1024 * 1024
+// Files above this size parse one at a time so their buffers never overlap.
+const PARALLEL_FILE_SIZE = 50 * 1024 * 1024
+// EPUB/DOCX/CHM are parsed with positional file reads that only load the text
+// documents, so illustrated or video-heavy books can be far larger.
+const MAX_STREAM_SIZE = 2 * 1024 * 1024 * 1024
+const STREAMABLE_EXTENSIONS = new Set(['.epub', '.docx', '.chm'])
+
+function sizeLimitOf(filePath: string): number {
+  return STREAMABLE_EXTENSIONS.has(path.extname(filePath).toLowerCase())
+    ? MAX_STREAM_SIZE
+    : MAX_FILE_SIZE
+}
+
+function formatSizeLimit(limit: number): string {
+  const gb = limit / (1024 * 1024 * 1024)
+  return gb >= 1 ? `${gb}GB` : `${Math.round(limit / (1024 * 1024))}MB`
+}
 // Large libraries need a generous cap; hitting it is reported as `truncated`.
 export const MAX_SCAN_FILES = 200000
 // Skipped entries kept for the UI; the count in `skipped` still covers everything.
 const MAX_SKIPPED_ITEMS = 200
 const MAX_DEPTH = 16
 const SKIP_DIRS = new Set(['node_modules', '.git', '.svn', '__pycache__', 'audio', '.cache'])
+
+/** Serializes big-file parses; the queue is shared across scan workers. */
+let heavyLock: Promise<unknown> = Promise.resolve()
+function withHeavyLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = heavyLock.then(fn, fn)
+  heavyLock = run.then(
+    () => undefined,
+    () => undefined
+  )
+  return run
+}
 
 interface LibraryState {
   sources: string[]
@@ -403,13 +431,12 @@ export async function scanLibrary(options: ScanOptions | string = {}): Promise<S
     const excluded = !prev && state.excluded.includes(exclusionKeyOf(unit.filePath, unit.archiveEntry))
     if (excluded) return
 
-    // A large book recorded with a single "全文" chapter is usually a decode failure from
-    // an older build; re-analyse it so a rescan repairs the record.
-    const suspicious = !!prev && prev.chapterCount <= 1 && unit.size > 100 * 1024
+    // Version stamp mismatch → one re-analysis per book (repairs records written by
+    // older builds). A current-version record with a flat chapter count is real
+    // content, not a decode failure, so it must not be re-parsed on every scan.
     const staleAnalysis = !!prev && prev.analysisVersion !== ANALYSIS_VERSION
     if (
       prev &&
-      !suspicious &&
       !staleAnalysis &&
       prev.fileSize === unit.size &&
       prev.updatedAt === unit.mtime
@@ -437,7 +464,7 @@ export async function scanLibrary(options: ScanOptions | string = {}): Promise<S
         reader && unit.archiveEntry
           ? await analyseBuffer(await reader.read(unit.archiveEntry), unit.archiveEntry)
           : await analyseTextFile(unit.filePath)
-      touched.push({
+      const next: BookSummary = {
         id: unit.id,
         title: analysis.title,
         author: analysis.author,
@@ -453,17 +480,32 @@ export async function scanLibrary(options: ScanOptions | string = {}): Promise<S
         analysisVersion: ANALYSIS_VERSION,
         addedAt: prev?.addedAt || new Date().toISOString(),
         updatedAt: unit.mtime,
-      })
-      if (prev) progress.updated += 1
-      else progress.added += 1
+      }
+      touched.push(next)
+      if (!prev) {
+        progress.added += 1
+      } else if (
+        prev.title !== next.title ||
+        prev.author !== next.author ||
+        prev.charCount !== next.charCount ||
+        prev.chapterCount !== next.chapterCount ||
+        prev.fileSize !== next.fileSize
+      ) {
+        progress.updated += 1
+      } else {
+        // Only the stored mtime/analysis stamp moved: the book itself is unchanged,
+        // so a re-parsed but identical file must not surface as an update.
+        progress.unchanged += 1
+      }
     } catch (err) {
       const label = unit.archiveEntry ? `${unit.filePath} › ${unit.archiveEntry}` : unit.filePath
       noteSkip(label, `解析失败：${((err as Error).message || '格式不支持或文件已损坏').slice(0, 120)}`)
     }
   }
 
-  // Concurrency 2: PDF/zip parsing reads whole files into memory, so 4 parallel
-  // scans could spike RSS by roughly half a gigabyte on large libraries.
+  // Concurrency 2 keeps library scans responsive, but PDF/zip parsing reads whole
+  // files into memory: files above PARALLEL_FILE_SIZE are queued through a shared
+  // lock so at most one big parse is in flight at a time.
   await mapLimit(found, 2, async ({ filePath, source }) => {
     check()
     progress.current = filePath
@@ -483,54 +525,61 @@ export async function scanLibrary(options: ScanOptions | string = {}): Promise<S
         noteSkip(filePath, '空文件')
         return
       }
-      if (stat.size > MAX_FILE_SIZE) {
-        noteSkip(filePath, '超过 50MB 单文件上限')
+      const sizeLimit = sizeLimitOf(filePath)
+      if (stat.size > sizeLimit) {
+        noteSkip(filePath, `超过 ${formatSizeLimit(sizeLimit)} 单文件上限`)
         return
       }
+      const fileSize = stat.size
       const mtime = new Date(stat.mtimeMs).toISOString()
       const archiveKind = archiveKindOf(filePath)
 
-      if (!archiveKind) {
-        await scanNovel({
-          id: scanBookId(filePath),
-          filePath,
-          format: formatOfName(filePath),
-          size: stat.size,
-          mtime,
-          relPath: path.relative(source, filePath) || path.basename(filePath),
-        })
-        return
+      const run = async (): Promise<void> => {
+        if (!archiveKind) {
+          await scanNovel({
+            id: scanBookId(filePath),
+            filePath,
+            format: formatOfName(filePath),
+            size: fileSize,
+            mtime,
+            relPath: path.relative(source, filePath) || path.basename(filePath),
+          })
+          return
+        }
+
+        let reader: ArchiveReader
+        let novels
+        try {
+          reader = await openArchive(await fs.readFile(filePath), archiveKind)
+          novels = await reader.list()
+        } catch {
+          noteSkip(filePath, '压缩包无法打开（可能已损坏）')
+          return
+        }
+        if (!novels.length) {
+          noteSkip(filePath, '压缩包内没有可导入的小说')
+          return
+        }
+        const archiveRel = path.relative(source, filePath) || path.basename(filePath)
+        for (const novel of novels) {
+          check()
+          await scanNovel(
+            {
+              id: scanBookId(`${filePath}${EXCLUSION_SEP}${novel.entry}`),
+              filePath,
+              archiveEntry: novel.entry,
+              format: novel.format,
+              size: novel.size,
+              mtime,
+              relPath: flattenArchiveRelPath(`${archiveRel}/${novel.entry}`, filePath),
+            },
+            reader
+          )
+        }
       }
 
-      let reader: ArchiveReader
-      let novels
-      try {
-        reader = await openArchive(await fs.readFile(filePath), archiveKind)
-        novels = await reader.list()
-      } catch {
-        noteSkip(filePath, '压缩包无法打开（可能已损坏）')
-        return
-      }
-      if (!novels.length) {
-        noteSkip(filePath, '压缩包内没有可导入的小说')
-        return
-      }
-      const archiveRel = path.relative(source, filePath) || path.basename(filePath)
-      for (const novel of novels) {
-        check()
-        await scanNovel(
-          {
-            id: scanBookId(`${filePath}${EXCLUSION_SEP}${novel.entry}`),
-            filePath,
-            archiveEntry: novel.entry,
-            format: novel.format,
-            size: novel.size,
-            mtime,
-            relPath: flattenArchiveRelPath(`${archiveRel}/${novel.entry}`, filePath),
-          },
-          reader
-        )
-      }
+      if (fileSize > PARALLEL_FILE_SIZE) await withHeavyLock(run)
+      else await run()
     } finally {
       progress.processed += 1
       report()

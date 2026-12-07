@@ -4,11 +4,11 @@ import crypto from 'crypto'
 import { NOVEL_DIR, NOVEL_LIBRARY_DIR, NOVEL_OUTPUT_DIR } from '../config'
 import { cleanNovelText, splitChapters } from './chapter'
 import { archiveKindOf, readArchiveNovel } from './archive'
-import { extractEpubText } from './epub'
+import { extractEpubFile, extractEpubText } from './epub'
 import { extractMobiText } from './mobi'
 import { extractPdfText } from './pdf'
-import { extractWordText, looksLikeWordFile } from './word'
-import { extractChmText, looksLikeChmFile } from './chm'
+import { extractWordFile, extractWordText, looksLikeWordFile } from './word'
+import { extractChmFile, extractChmText, looksLikeChmFile } from './chm'
 import type { BookDetail, BookFormat, BookSummary, ChapterMeta } from './types'
 
 export const NOVEL_BOOKS_DIR = path.join(NOVEL_DIR, 'books')
@@ -179,7 +179,7 @@ export interface ExtractedBook {
 export async function extractBookText(buffer: Buffer, fileName: string): Promise<ExtractedBook> {
   switch (formatOfName(fileName)) {
     case 'epub': {
-      const epub = extractEpubText(buffer)
+      const epub = await extractEpubText(buffer)
       return { text: epub.text, title: epub.title, author: epub.author }
     }
     case 'pdf':
@@ -206,10 +206,8 @@ async function sourceTextOf(buffer: Buffer, fileName: string): Promise<string> {
   return (await extractBookText(buffer, fileName)).text
 }
 
-/** Analyse decoded novel text from a buffer; used for plain files and archive entries. */
-export async function analyseBuffer(buffer: Buffer, fileName: string): Promise<AnalysedText> {
+function analyseExtracted(extracted: ExtractedBook, fileName: string): AnalysedText {
   const base = parseFileName(path.basename(fileName))
-  const extracted = await extractBookText(buffer, fileName)
   const text = cleanNovelText(extracted.text)
   const title = extracted.title?.trim() || base.title
   const author = extracted.author?.trim() || guessAuthor(text) || base.author
@@ -221,7 +219,25 @@ export async function analyseBuffer(buffer: Buffer, fileName: string): Promise<A
   }
 }
 
+/** Analyse decoded novel text from a buffer; used for plain files and archive entries. */
+export async function analyseBuffer(buffer: Buffer, fileName: string): Promise<AnalysedText> {
+  return analyseExtracted(await extractBookText(buffer, fileName), fileName)
+}
+
+/** EPUB/DOCX/CHM are read with positional file reads, so huge illustrated books stay cheap. */
 export async function analyseTextFile(filePath: string): Promise<AnalysedText> {
+  if (isEpubPath(filePath)) {
+    const epub = await extractEpubFile(filePath)
+    return analyseExtracted({ text: epub.text, title: epub.title, author: epub.author }, filePath)
+  }
+  if (/\.docx$/i.test(filePath)) {
+    const word = await extractWordFile(filePath)
+    return analyseExtracted({ text: word.text, title: word.title, author: word.author }, filePath)
+  }
+  if (/\.chm$/i.test(filePath)) {
+    const chm = await extractChmFile(filePath)
+    return analyseExtracted({ text: chm.text, title: chm.title }, filePath)
+  }
   return analyseBuffer(await fs.readFile(filePath), filePath)
 }
 
@@ -390,6 +406,11 @@ async function readBookSourceText(book: BookSummary): Promise<string> {
     return sourceTextOf(entry, book.archiveEntry)
   }
   const sourceName = book.source === 'scan' && book.filePath ? book.filePath : 'source.txt'
+  if (book.source === 'scan' && book.filePath) {
+    if (isEpubPath(book.filePath)) return (await extractEpubFile(book.filePath)).text
+    if (/\.docx$/i.test(book.filePath)) return (await extractWordFile(book.filePath)).text
+    if (/\.chm$/i.test(book.filePath)) return (await extractChmFile(book.filePath)).text
+  }
   return sourceTextOf(await fs.readFile(sourceFile(book)), sourceName)
 }
 async function getContent(book: BookSummary): Promise<CachedContent> {

@@ -25,7 +25,7 @@ import {
   restoreExcluded,
 } from '../novel/library'
 import { scanManager } from '../novel/scanManager'
-import { queryShelf } from '../novel/shelf'
+import { queryShelf, type ShelfSort } from '../novel/shelf'
 import { novelJobManager } from '../novel/jobManager'
 import { addOutputDir, getOutputInfo, removeOutputDir } from '../novel/outputDirs'
 import type { BookSummary, NovelJob, NovelOutput } from '../novel/types'
@@ -101,6 +101,8 @@ export async function shelfHandler(req: Request, res: Response): Promise<void> {
         q: typeof req.query.q === 'string' ? req.query.q : undefined,
         offset: Number.isFinite(offset) ? offset : 0,
         limit: Number.isFinite(limit) ? limit : undefined,
+        sort: typeof req.query.sort === 'string' ? (req.query.sort as ShelfSort) : undefined,
+        order: req.query.order === 'asc' || req.query.order === 'desc' ? req.query.order : undefined,
       })
     )
   } catch (err) {

@@ -22,6 +22,9 @@
 
     <div class="toolbar">
       <el-input v-model="keyword" class="search" placeholder="搜索书名、作者或文件夹" clearable />
+      <el-select v-model="sortBy" class="sort-select" placeholder="默认顺序" aria-label="排序方式">
+        <el-option v-for="item in SHELF_SORTS" :key="item.value" :value="item.value" :label="item.label" />
+      </el-select>
       <span class="hint">{{ countHint }}</span>
       <span class="spacer" />
       <el-radio-group v-model="viewMode" size="small" class="view-toggle" aria-label="切换书架视图">
@@ -111,50 +114,54 @@
           </div>
         </div>
 
-        <div
-          v-for="folder in folders"
-          :key="`folder:${folder.name}`"
-          class="book-card folder-card"
-          :class="{ 'archive-card': isArchiveFolder(folder.name) }"
-          @click="enterFolder(folder.name)"
+        <template
+          v-for="entry in pageEntries"
+          :key="entry.kind === 'folder' ? `folder:${entry.folder.name}` : `book:${entry.book.id}`"
         >
-          <div class="folder-face">
-            <el-icon :size="46"><Box v-if="isArchiveFolder(folder.name)" /><Folder v-else /></el-icon>
-            <span v-if="isArchiveFolder(folder.name)" class="archive-tag">
-              {{ folder.name.split('.').pop()?.toUpperCase() }}
-            </span>
-          </div>
-          <div class="book-info">
-            <div class="book-name" :title="folder.name">{{ folder.name }}</div>
-            <div class="book-sub">{{ folder.count }} 本</div>
-          </div>
-        </div>
-
-        <div v-for="book in pageBooks" :key="book.id" class="book-card" @click="openBook(book)">
-          <div class="cover-wrap">
-            <NovelCover :seed="book.id" :title="book.title" :author="book.author" />
-            <span class="source-tag">
-              {{ searchActive && book.shelfName ? book.shelfName : book.source === 'scan' ? '本地' : '导入' }}
-            </span>
-            <el-dropdown trigger="click" class="book-menu" @command="(cmd: string) => handleCommand(cmd, book)">
-              <el-button class="menu-btn" text size="small" @click.stop>⋯</el-button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item command="open">打开</el-dropdown-item>
-                  <el-dropdown-item command="remove" divided>从书架移除</el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
-          </div>
-          <div class="book-info">
-            <div class="book-name" :title="book.title">{{ book.title }}</div>
-            <div class="book-sub">{{ book.author || '未知作者' }}</div>
-            <div class="book-meta">
-              {{ book.chapterCount }} 章 · {{ formatChars(book.charCount) }}
-              <span class="book-format">{{ formatLabel(book) }}</span>
+          <div
+            v-if="entry.kind === 'folder'"
+            class="book-card folder-card"
+            :class="{ 'archive-card': isArchiveFolder(entry.folder.name) }"
+            @click="enterFolder(entry.folder.name)"
+          >
+            <div class="folder-face">
+              <el-icon :size="46"><Box v-if="isArchiveFolder(entry.folder.name)" /><Folder v-else /></el-icon>
+              <span v-if="isArchiveFolder(entry.folder.name)" class="archive-tag">
+                {{ entry.folder.name.split('.').pop()?.toUpperCase() }}
+              </span>
+            </div>
+            <div class="book-info">
+              <div class="book-name" :title="entry.folder.name">{{ entry.folder.name }}</div>
+              <div class="book-sub">{{ folderSubtitle(entry.folder) }}</div>
             </div>
           </div>
-        </div>
+
+          <div v-else class="book-card" @click="openBook(entry.book)">
+            <div class="cover-wrap">
+              <NovelCover :seed="entry.book.id" :title="entry.book.title" :author="entry.book.author" />
+              <span class="source-tag">
+                {{ searchActive && entry.book.shelfName ? entry.book.shelfName : entry.book.source === 'scan' ? '本地' : '导入' }}
+              </span>
+              <el-dropdown trigger="click" class="book-menu" @command="(cmd: string) => handleCommand(cmd, entry.book)">
+                <el-button class="menu-btn" text size="small" @click.stop>⋯</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="open">打开</el-dropdown-item>
+                    <el-dropdown-item command="remove" divided>从书架移除</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </div>
+            <div class="book-info">
+              <div class="book-name" :title="entry.book.title">{{ entry.book.title }}</div>
+              <div class="book-sub">{{ entry.book.author || '未知作者' }}</div>
+              <div class="book-meta">
+                {{ entry.book.chapterCount }} 章 · {{ formatChars(entry.book.charCount) }}
+                <span class="book-format">{{ formatLabel(entry.book) }}</span>
+              </div>
+            </div>
+          </div>
+        </template>
       </template>
 
       <template v-else>
@@ -204,51 +211,55 @@
           </span>
         </div>
 
-        <div
-          v-for="folder in folders"
-          :key="`list-folder:${folder.name}`"
-          class="list-row folder-row"
-          :class="{ 'archive-row': isArchiveFolder(folder.name) }"
-          @click="enterFolder(folder.name)"
+        <template
+          v-for="entry in pageEntries"
+          :key="entry.kind === 'folder' ? `list-folder:${entry.folder.name}` : `list-book:${entry.book.id}`"
         >
-          <span class="col-name">
-            <el-icon class="row-icon"><Box v-if="isArchiveFolder(folder.name)" /><Folder v-else /></el-icon>
-            <span class="row-title" :title="folder.name">{{ folder.name }}</span>
-          </span>
-          <span class="muted">—</span>
-          <span>{{ isArchiveFolder(folder.name) ? folder.name.split('.').pop()?.toUpperCase() : '文件夹' }}</span>
-          <span>{{ folder.count }} 本</span>
-          <span class="muted">—</span>
-          <span class="muted">—</span>
-          <span class="muted">—</span>
-          <span />
-        </div>
+          <div
+            v-if="entry.kind === 'folder'"
+            class="list-row folder-row"
+            :class="{ 'archive-row': isArchiveFolder(entry.folder.name) }"
+            @click="enterFolder(entry.folder.name)"
+          >
+            <span class="col-name">
+              <el-icon class="row-icon"><Box v-if="isArchiveFolder(entry.folder.name)" /><Folder v-else /></el-icon>
+              <span class="row-title" :title="entry.folder.name">{{ entry.folder.name }}</span>
+            </span>
+            <span class="muted">{{ entry.folder.count }} 本</span>
+            <span>{{ isArchiveFolder(entry.folder.name) ? entry.folder.name.split('.').pop()?.toUpperCase() : '文件夹' }}</span>
+            <span>{{ entry.folder.chapterCount }} 章</span>
+            <span>{{ formatChars(entry.folder.charCount) }}</span>
+            <span>{{ formatBytes(entry.folder.fileSize) }}</span>
+            <span class="col-time">{{ formatTime(entry.folder.updatedAt) }}</span>
+            <span />
+          </div>
 
-        <div v-for="book in pageBooks" :key="`list-book:${book.id}`" class="list-row" @click="openBook(book)">
-          <span class="col-name">
-            <el-icon class="row-icon book"><Document /></el-icon>
-            <span class="row-title" :title="book.title">{{ book.title }}</span>
-            <el-tag v-if="searchActive && book.shelfName" size="small" class="row-tag shelf-tag">{{ book.shelfName }}</el-tag>
-            <el-tag v-else-if="book.source !== 'scan'" size="small" class="row-tag">导入</el-tag>
-          </span>
-          <span class="col-author" :title="book.author || ''">{{ book.author || '—' }}</span>
-          <span><span class="book-format">{{ formatLabel(book) }}</span></span>
-          <span>{{ book.chapterCount }} 章</span>
-          <span>{{ formatChars(book.charCount) }}</span>
-          <span>{{ formatBytes(book.fileSize) }}</span>
-          <span class="col-time">{{ formatTime(book.updatedAt) }}</span>
-          <span class="col-actions" @click.stop>
-            <el-dropdown trigger="click" @command="(cmd: string) => handleCommand(cmd, book)">
-              <el-button text size="small" class="row-menu">⋯</el-button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item command="open">打开</el-dropdown-item>
-                  <el-dropdown-item command="remove" divided>从书架移除</el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
-          </span>
-        </div>
+          <div v-else class="list-row" @click="openBook(entry.book)">
+            <span class="col-name">
+              <el-icon class="row-icon book"><Document /></el-icon>
+              <span class="row-title" :title="entry.book.title">{{ entry.book.title }}</span>
+              <el-tag v-if="searchActive && entry.book.shelfName" size="small" class="row-tag shelf-tag">{{ entry.book.shelfName }}</el-tag>
+              <el-tag v-else-if="entry.book.source !== 'scan'" size="small" class="row-tag">导入</el-tag>
+            </span>
+            <span class="col-author" :title="entry.book.author || ''">{{ entry.book.author || '—' }}</span>
+            <span><span class="book-format">{{ formatLabel(entry.book) }}</span></span>
+            <span>{{ entry.book.chapterCount }} 章</span>
+            <span>{{ formatChars(entry.book.charCount) }}</span>
+            <span>{{ formatBytes(entry.book.fileSize) }}</span>
+            <span class="col-time">{{ formatTime(entry.book.updatedAt) }}</span>
+            <span class="col-actions" @click.stop>
+              <el-dropdown trigger="click" @command="(cmd: string) => handleCommand(cmd, entry.book)">
+                <el-button text size="small" class="row-menu">⋯</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="open">打开</el-dropdown-item>
+                    <el-dropdown-item command="remove" divided>从书架移除</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </span>
+          </div>
+        </template>
       </template>
     </div>
 
@@ -462,8 +473,9 @@ import {
   type LibraryInfo,
   type LibrarySource,
   type ScanTaskState,
-  type ShelfBook,
+  type ShelfEntry,
   type ShelfFolder,
+  type ShelfSort,
   type ShelfSource,
 } from '@/api/novel'
 
@@ -489,8 +501,7 @@ function readShelfQuery() {
 const shelfQueryInit = readShelfQuery()
 
 const uploadRef = ref<UploadInstance>()
-const pageBooks = ref<ShelfBook[]>([])
-const folders = ref<ShelfFolder[]>([])
+const pageEntries = ref<ShelfEntry[]>([])
 const shelves = ref<ShelfSource[]>([])
 const shelfKey = ref(shelfQueryInit.shelf)
 const totalBooks = ref(0)
@@ -514,6 +525,34 @@ const viewMode = ref<string>(readShelfView())
 watch(viewMode, (mode) => {
   try {
     localStorage.setItem(SHELF_VIEW_KEY, mode)
+  } catch {
+    // 隐私模式等场景下忽略写入失败，只影响记忆功能
+  }
+})
+
+const SHELF_SORT_KEY = 'easyvoice.novel.shelf-sort'
+const SHELF_SORTS: { value: ShelfSort | ''; label: string }[] = [
+  { value: '', label: '默认顺序' },
+  { value: 'title', label: '书名' },
+  { value: 'author', label: '作者' },
+  { value: 'chars', label: '字数' },
+  { value: 'chapters', label: '章节数' },
+  { value: 'size', label: '文件大小' },
+  { value: 'added', label: '添加时间' },
+  { value: 'updated', label: '最近修改' },
+]
+function readShelfSort(): ShelfSort | '' {
+  try {
+    const raw = localStorage.getItem(SHELF_SORT_KEY) ?? ''
+    return SHELF_SORTS.some((item) => item.value === raw) ? (raw as ShelfSort | '') : ''
+  } catch {
+    return ''
+  }
+}
+const sortBy = ref<ShelfSort | ''>(readShelfSort())
+watch(sortBy, (value) => {
+  try {
+    localStorage.setItem(SHELF_SORT_KEY, value)
   } catch {
     // 隐私模式等场景下忽略写入失败，只影响记忆功能
   }
@@ -579,7 +618,7 @@ function scheduleLoad(delay = 200) {
   loadTimer = setTimeout(() => void loadBooks(), delay)
 }
 
-watch([keyword, shelfKey, folderPath, pageSize], () => {
+watch([keyword, shelfKey, folderPath, pageSize, sortBy], () => {
   if (currentPage.value !== 1) currentPage.value = 1
   else scheduleLoad()
 })
@@ -641,9 +680,9 @@ const emptyText = computed(() => {
 })
 
 const viewEmpty = computed(() => {
-  if (searchActive.value) return !pageBooks.value.length
+  if (searchActive.value) return !pageEntries.value.length
   if (!shelfKey.value) return !shelves.value.length
-  return !folders.value.length && !pageBooks.value.length
+  return !pageEntries.value.length
 })
 
 function enterShelf(shelf: ShelfSource) {
@@ -685,6 +724,16 @@ const formatLabel = (book: { format?: BookFormat; archivePath?: string }) => {
   if (!book.archivePath) return inner
   return `${/\.rar$/i.test(book.archivePath) ? 'RAR' : 'ZIP'} · ${inner}`
 }
+/** Folder cards surface the aggregated metric that drives the current sort. */
+function folderSubtitle(folder: ShelfFolder): string {
+  const base = `${folder.count} 本`
+  if (sortBy.value === 'chars') return `${base} · ${formatChars(folder.charCount)}`
+  if (sortBy.value === 'chapters') return `${base} · ${folder.chapterCount} 章`
+  if (sortBy.value === 'size') return `${base} · ${formatBytes(folder.fileSize)}`
+  if (sortBy.value === 'added') return `${base} · ${formatTime(folder.addedAt)}`
+  if (sortBy.value === 'updated') return `${base} · ${formatTime(folder.updatedAt)}`
+  return base
+}
 const displayExcludedPath = (value: string) => value.replace(/\u0001/g, ' › ')
 
 let loadToken = 0
@@ -697,12 +746,12 @@ async function loadBooks() {
       shelf: shelfKey.value || undefined,
       folder: folderPath.value.join('/'),
       q: keyword.value.trim() || undefined,
+      sort: sortBy.value || undefined,
       offset: (currentPage.value - 1) * pageSize.value,
       limit: pageSize.value,
     })
     if (token !== loadToken) return
-    pageBooks.value = page.items
-    folders.value = page.folders
+    pageEntries.value = page.entries
     shelves.value = page.shelves
     totalBooks.value = page.total
     scopeBooks.value = page.scopeBooks
@@ -965,8 +1014,7 @@ async function clearAllBooks() {
   clearing.value = true
   try {
     const { removed } = await clearBooks()
-    pageBooks.value = []
-    folders.value = []
+    pageEntries.value = []
     totalBooks.value = 0
     scopeBooks.value = 0
     totalAll.value = 0
@@ -1157,6 +1205,9 @@ onBeforeUnmount(() => {
 }
 .search {
   max-width: 260px;
+}
+.sort-select {
+  width: 116px;
 }
 .hint {
   font-size: 12px;
