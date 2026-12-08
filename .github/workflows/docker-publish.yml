@@ -1,0 +1,121 @@
+name: Build Docker image
+
+# 打 v* tag（例如 v1.2.3）时自动构建并推送镜像到 GHCR，也可以在 Actions 页手动触发。
+# 不需要配置任何 secret，用默认的 GITHUB_TOKEN 即可。
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # 多架构 + QEMU 下 pnpm install / vue-tsc 会慢不少，留足余量
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 计算镜像名（Docker 要求全小写）
+        id: img
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      # Dockerfile 里 pnpm 按目标平台安装 @node-rs/jieba 等原生依赖，这里 amd64 / arm64 一起出
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 生成镜像 tag
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.img.outputs.name }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+            type=sha,format=short
+
+      # 冒烟：验证「镜像真的能跑」——构建成功不等于镜像完整。
+      # 比如 Dockerfile 漏 COPY public/ 或 dist/，构建全绿，容器起来却 404 或直接崩。
+      - name: 冒烟测试（本地单架构构建 + 产物/依赖检查 + 探活 + SIGTERM）
+        run: |
+          set -euo pipefail
+          IMG="easyvoice-smoke:${GITHUB_RUN_ID}"
+          # 复用 gha 缓存，避免为冒烟测试再做一次全量构建
+          docker buildx build --platform linux/amd64 --load \
+            -t "$IMG" \
+            --cache-from type=gha --cache-to type=gha,mode=max \
+            .
+
+          # 1) 构建产物必须齐全：后端入口、前端静态页、生产依赖
+          docker run --rm --entrypoint sh "$IMG" -c '
+            set -e
+            test -f /app/dist/server.js
+            test -f /app/public/index.html
+            test -d /app/public/assets
+            test -d /app/node_modules/express
+            test -f /app/package.json
+            echo "image layout ok"
+          '
+
+          # 2) 原生依赖按镜像架构安装，架构错配（如 arm64 缺 musl 预编译包）会在这里暴露
+          docker run --rm --entrypoint node "$IMG" -e "require('/app/node_modules/@node-rs/jieba'); console.log('jieba native ok')"
+          docker run --rm --entrypoint ffmpeg "$IMG" -version >/dev/null && echo "ffmpeg ok"
+
+          # 3) 进程能启动并响应探活
+          docker run -d --name smoke -p 13000:3000 "$IMG"
+          trap 'docker rm -f smoke >/dev/null 2>&1 || true' EXIT
+          ok=0
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:13000/api/health | grep -q '"status":"ok"'; then ok=1; break; fi
+            sleep 2
+          done
+          if [ "$ok" != "1" ]; then
+            echo "::error::容器未在 60s 内响应 /api/health"
+            docker logs smoke
+            exit 1
+          fi
+
+          # 4) 首页能返回前端 HTML，说明 public/ 被正确 COPY 且静态服务生效
+          curl -fsS http://127.0.0.1:13000/ | grep -qi '<!doctype html'
+          echo "探活通过"; docker logs smoke | tail -5
+
+          # 5) SIGTERM 必须在宽限期内退出（Node 未注册优雅退出时退出码为 143，
+          #    137 / 超时说明被 SIGKILL，属于失败）
+          started=$SECONDS
+          docker stop --time 10 smoke >/dev/null
+          elapsed=$((SECONDS-started))
+          code=$(docker inspect --format '{{.State.ExitCode}}' smoke)
+          if [ "$code" != "0" ] && [ "$code" != "143" ]; then
+            echo "::error::SIGTERM 退出异常: exit=$code elapsed=${elapsed}s"
+            docker logs smoke
+            exit 1
+          fi
+          echo "SIGTERM 退出正常: exit=$code ${elapsed}s"
+          docker rm smoke
+
+      - name: 构建并推送
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
