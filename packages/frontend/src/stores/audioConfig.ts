@@ -67,5 +67,9 @@ export const useAudioConfigStore = defineStore('audioConfig', () => {
 
   return { audioConfig, updateConfig, reset };
 }, {
-  persist: true
+  // 参考音频 base64 动辄数 MB，写进 localStorage 会超配额导致整份配置丢失；
+  // API Key 也不应明文落盘。持久化只认渠道落盘的数据，这些字段仅保存在内存里。
+  persist: {
+    omit: ['mimoReferenceAudio', 'mimoReferenceMimeType', 'mimoReferenceFileName', 'openaiKey'],
+  },
 });

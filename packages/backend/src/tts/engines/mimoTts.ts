@@ -30,7 +30,7 @@ export class MiMoTtsEngine implements TTSEngine {
     const baseUrl = options.baseUrl || this.defaultBaseUrl
     const model = options.model || this.defaultModel
     if (!apiKey) {
-      throw new Error('MiMo TTS requires an API key. Configure the MiMo channel in Settings.')
+      throw new Error('MiMo 渠道未配置 API Key，请在渠道设置中填写')
     }
     return { apiKey, baseUrl, model }
   }
@@ -43,7 +43,7 @@ export class MiMoTtsEngine implements TTSEngine {
     } = options
 
     if (!text || text.length === 0) {
-      throw new Error('Input text is required.')
+      throw new Error('合成文本为空')
     }
 
     const { apiKey, baseUrl, model } = this.resolveCredentials(options)
@@ -77,25 +77,25 @@ export class MiMoTtsEngine implements TTSEngine {
       if (!response.ok) {
         const errBody = await response.text()
         if (response.status === 401) {
-          throw new Error('Invalid MiMo API key.')
+          throw new Error('MiMo API Key 无效，请检查渠道配置')
         }
         if (response.status === 429) {
-          throw new Error('Rate limit exceeded for MiMo TTS.')
+          throw new Error('MiMo 请求过于频繁，请稍后重试')
         }
-        throw new Error(`MiMo TTS error ${response.status}: ${errBody}`)
+        throw new Error(`MiMo 语音合成失败（HTTP ${response.status}）：${errBody.slice(0, 300)}`)
       }
 
       const json = await response.json() as any
       const audioData = json?.choices?.[0]?.message?.audio?.data
       if (!audioData) {
-        throw new Error('MiMo TTS returned no audio data.')
+        throw new Error('MiMo 接口未返回音频数据')
       }
 
       return Buffer.from(audioData, 'base64')
     } catch (error) {
       const err = error as Error
-      logger.error(`MiMo TTS synthesis failed: ${err.message}`)
-      throw new Error(`Failed to synthesize speech with MiMo TTS: ${err.message}`)
+      logger.error(`MiMo TTS failed: ${err.message}`)
+      throw err.message.startsWith('MiMo') ? err : new Error(`MiMo 语音合成失败：${err.message}`)
     }
   }
 

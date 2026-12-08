@@ -279,9 +279,32 @@
                     <el-icon class="el-icon--upload"><upload-filled /></el-icon>
                     <div class="el-upload__text">拖拽音频或 <em>点击上传</em></div>
                     <template #tip>
-                      <div class="el-upload__tip">支持 mp3/wav/m4a/ogg/flac/aac（10 秒以内最佳）</div>
+                      <div class="el-upload__tip">
+                        支持 mp3/wav/m4a/ogg/flac/aac；5–15 秒单人、无背景音乐效果最好（超过
+                        30 秒只用前 30 秒）。未保存的参考音频刷新后会丢失，点下方「保存为默认」长期生效。
+                      </div>
                     </template>
                   </el-upload>
+                  <div v-if="refAudioInfo" class="ref-audio-check">
+                    <span>时长 {{ refAudioInfo.duration }}</span>
+                    <span>响度 {{ refAudioInfo.level }}</span>
+                    <span>静音 {{ refAudioInfo.silence }}</span>
+                    <el-tag
+                      v-for="warning in refAudioInfo.warnings"
+                      :key="warning"
+                      type="warning"
+                      size="small"
+                    >
+                      {{ warning }}
+                    </el-tag>
+                  </div>
+                  <el-tag
+                    v-else-if="activeChannel?.hasReferenceAudio"
+                    type="success"
+                    size="small"
+                  >
+                    该渠道已保存参考音频
+                  </el-tag>
                 </el-form-item>
                 <el-form-item label="语气指令（可选）">
                   <el-input
@@ -660,6 +683,7 @@ watch(
     updateConfig('mimoReferenceAudio', '')
     updateConfig('mimoReferenceMimeType', '')
     updateConfig('mimoReferenceFileName', '')
+    refAudioInfo.value = null
   },
   { immediate: true }
 )
@@ -878,6 +902,60 @@ const clearText = () => {
   updateConfig('inputText', '')
 }
 
+interface RefAudioInfo {
+  duration: string
+  level: string
+  silence: string
+  warnings: string[]
+}
+const refAudioInfo = ref<RefAudioInfo | null>(null)
+
+/** Local quality check so users see obvious problems before spending a clone request. */
+const inspectRefAudio = async (file: File): Promise<RefAudioInfo | null> => {
+  try {
+    const ctx = new AudioContext()
+    try {
+      const audio = await ctx.decodeAudioData(await file.arrayBuffer())
+      const data = audio.getChannelData(0)
+      let clipped = 0
+      let sumSq = 0
+      for (let i = 0; i < data.length; i += 1) {
+        if (Math.abs(data[i]) >= 0.98) clipped += 1
+        sumSq += data[i] * data[i]
+      }
+      const frameSize = Math.max(1, Math.floor(audio.sampleRate * 0.05))
+      let silentFrames = 0
+      let frames = 0
+      for (let start = 0; start + frameSize <= data.length; start += frameSize) {
+        let energy = 0
+        for (let i = 0; i < frameSize; i += 1) energy += data[start + i] ** 2
+        if (Math.sqrt(energy / frameSize) < 0.01) silentFrames += 1
+        frames += 1
+      }
+      const rms = Math.sqrt(sumSq / Math.max(1, data.length))
+      const silenceRatio = frames ? silentFrames / frames : 0
+      const warnings: string[] = []
+      if (audio.duration < 3) warnings.push('太短（少于 3 秒），还原度会差')
+      if (audio.duration > 30) warnings.push('超过 30 秒，只会使用前 30 秒')
+      if (silenceRatio > 0.45) {
+        warnings.push(`静音占比约 ${Math.round(silenceRatio * 100)}%，建议换连续说话的片段`)
+      }
+      if (clipped / Math.max(1, data.length) > 0.001) warnings.push('录音有削波爆音，建议换样本')
+      return {
+        duration: `${audio.duration.toFixed(1)}s`,
+        level: rms < 0.02 ? '偏小（自动归一）' : rms > 0.25 ? '偏大' : '正常',
+        silence: `${Math.round(silenceRatio * 100)}%`,
+        warnings,
+      }
+    } finally {
+      await ctx.close()
+    }
+  } catch {
+    // 浏览器解不了的格式仍可上传，检测结果只是辅助信息
+    return null
+  }
+}
+
 const handleRefAudio = (file: any) => {
   const { name, type } = file.raw
   const mimeMap: Record<string, string> = {
@@ -896,10 +974,13 @@ const handleRefAudio = (file: any) => {
     configStore.updateConfig('mimoReferenceAudio', base64)
     configStore.updateConfig('mimoReferenceMimeType', mimeType)
     configStore.updateConfig('mimoReferenceFileName', name)
-    ElMessage.success(`已加载参考音频: ${name}`)
+    ElMessage.success(`已加载参考音频: ${name}（临时，保存后长期生效）`)
   }
   reader.onerror = () => ElMessage.error('音频文件读取失败')
   reader.readAsDataURL(file.raw)
+  void inspectRefAudio(file.raw).then((info) => {
+    refAudioInfo.value = info
+  })
 }
 
 const loadChannels = async () => {
@@ -1349,6 +1430,15 @@ onMounted(async () => {
 
 .voice-mode-selector {
   margin-bottom: 1rem;
+}
+.ref-audio-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 0.8rem;
+  color: var(--ev-muted);
 }
 .voice-mode-selector :deep(.el-radio-group) {
   display: flex;

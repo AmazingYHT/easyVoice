@@ -1,4 +1,5 @@
 import { Readable } from 'stream'
+import crypto from 'node:crypto'
 import fs from 'fs/promises'
 import path from 'path'
 import os from 'os'
@@ -9,39 +10,60 @@ import { logger } from '../../utils/logger'
 const RESPONSE_FORMATS = ['wav', 'mp3', 'pcm16'] as const
 type ResponseFormat = (typeof RESPONSE_FORMATS)[number]
 
-const MIMO_SUPPORTED_MIMES = ['audio/mpeg', 'audio/wav']
-
-function isSupportedMime(mime: string): boolean {
-  return MIMO_SUPPORTED_MIMES.includes(mime)
+const REFERENCE_EXT: Record<string, string> = {
+  'audio/mpeg': '.mp3',
+  'audio/mp3': '.mp3',
+  'audio/wav': '.wav',
+  'audio/wave': '.wav',
+  'audio/x-wav': '.wav',
+  'audio/mp4': '.m4a',
+  'audio/m4a': '.m4a',
+  'audio/x-m4a': '.m4a',
+  'audio/aac': '.aac',
+  'audio/ogg': '.ogg',
+  'audio/flac': '.flac',
+  'audio/x-flac': '.flac',
+  'audio/webm': '.webm',
 }
 
-async function convertToMp3(inputBuffer: Buffer, inputMime: string): Promise<{ buffer: Buffer; mime: string }> {
-  const extMap: Record<string, string> = {
-    'audio/mp4': '.m4a',
-    'audio/aac': '.aac',
-    'audio/ogg': '.ogg',
-    'audio/flac': '.flac',
-    'audio/webm': '.webm',
-    'audio/x-wav': '.wav',
-  }
-  const inputExt = extMap[inputMime] || '.dat'
+const PREPARED_CACHE_LIMIT = 4
+const preparedCache = new Map<string, { base64: string; mime: string }>()
+
+/**
+ * MiMo clones fidelity from clean speech: downmix to mono, normalize loudness,
+ * keep the source sample rate, cap at 30s and encode to WAV (lossless input).
+ * Trimming edge silence measurably degrades similarity, so it is not done here.
+ * Novel jobs send the same reference for every chunk, so cache the result.
+ */
+async function prepareReference(
+  inputBase64: string,
+  inputMime: string
+): Promise<{ base64: string; mime: string }> {
+  const cacheKey = crypto.createHash('sha256').update(inputMime).update(inputBase64).digest('hex')
+  const cached = preparedCache.get(cacheKey)
+  if (cached) return cached
+
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mimo-clone-'))
-  const inputPath = path.join(tmpDir, `input${inputExt}`)
-  const outputPath = path.join(tmpDir, 'output.mp3')
+  const inputPath = path.join(tmpDir, `input${REFERENCE_EXT[inputMime] || '.dat'}`)
+  const outputPath = path.join(tmpDir, 'reference.wav')
 
   try {
-    await fs.writeFile(inputPath, inputBuffer)
+    await fs.writeFile(inputPath, Buffer.from(inputBase64, 'base64'))
     await new Promise<void>((resolve, reject) => {
       ffmpeg(inputPath)
-        .audioCodec('libmp3lame')
-        .audioBitrate('128k')
-        .format('mp3')
+        .audioChannels(1)
+        .audioCodec('pcm_s16le')
+        .audioFilters(['highpass=f=60', 'loudnorm=I=-16:TP=-1.5:LRA=11'])
+        .duration(30)
+        .format('wav')
         .on('end', () => resolve())
-        .on('error', (err) => reject(new Error(`Audio conversion failed: ${err.message}`)))
+        .on('error', (err) => reject(new Error(`Reference audio preparation failed: ${err.message}`)))
         .save(outputPath)
     })
-    const outputBuffer = await fs.readFile(outputPath)
-    return { buffer: outputBuffer, mime: 'audio/mpeg' }
+    const result = { base64: (await fs.readFile(outputPath)).toString('base64'), mime: 'audio/wav' }
+    if (preparedCache.size >= PREPARED_CACHE_LIMIT) preparedCache.clear()
+    preparedCache.set(cacheKey, result)
+    return result
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
   }
@@ -92,7 +114,7 @@ export class MiMoCloneTtsEngine implements TTSEngine {
     const { apiKey, baseUrl, model } = this.resolveCredentials(options)
 
     let voiceBase64 = referenceAudioBase64 || ''
-    let mimeType = referenceMimeType
+    let mimeType: string = referenceMimeType || 'audio/mpeg'
 
     if (!voiceBase64 && referenceAudioPath) {
       const audioBuffer = await fs.readFile(referenceAudioPath)
@@ -104,15 +126,19 @@ export class MiMoCloneTtsEngine implements TTSEngine {
     }
 
     if (!voiceBase64) {
-      throw new Error('Reference audio is required for voice cloning.')
+      throw new Error('声音克隆需要先上传参考音频')
     }
 
-    if (!isSupportedMime(mimeType)) {
-      logger.info(`Reference audio MIME "${mimeType}" is not supported by MiMo, converting to MP3...`)
-      const inputBuffer = Buffer.from(voiceBase64, 'base64')
-      const converted = await convertToMp3(inputBuffer, mimeType)
-      voiceBase64 = converted.buffer.toString('base64')
-      mimeType = converted.mime
+    try {
+      const reference = await prepareReference(voiceBase64, mimeType)
+      voiceBase64 = reference.base64
+      mimeType = reference.mime
+    } catch (err) {
+      // Native mp3/wav can still be sent as-is; other formats must be converted first.
+      if (!['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/wave', 'audio/x-wav'].includes(mimeType)) {
+        throw err
+      }
+      logger.warn(`Reference audio preparation skipped: ${(err as Error).message}`)
     }
 
     const responseFormat = RESPONSE_FORMATS.includes(format as ResponseFormat)
@@ -147,25 +173,28 @@ export class MiMoCloneTtsEngine implements TTSEngine {
       if (!response.ok) {
         const errBody = await response.text()
         if (response.status === 401) {
-          throw new Error('Invalid MiMo API key.')
+          throw new Error('MiMo API Key 无效，请检查渠道配置')
         }
         if (response.status === 429) {
-          throw new Error('Rate limit exceeded for MiMo TTS.')
+          throw new Error('MiMo 请求过于频繁，请稍后重试')
         }
-        throw new Error(`MiMo Clone TTS error ${response.status}: ${errBody}`)
+        if (response.status === 413 || /too large|exceed|maximum/i.test(errBody)) {
+          throw new Error('参考音频过大，处理后的 Base64 不能超过 10MB')
+        }
+        throw new Error(`MiMo 声音克隆失败（HTTP ${response.status}）：${errBody.slice(0, 300)}`)
       }
 
       const json = await response.json() as any
       const audioData = json?.choices?.[0]?.message?.audio?.data
       if (!audioData) {
-        throw new Error('MiMo Clone TTS returned no audio data.')
+        throw new Error('MiMo 克隆接口未返回音频数据')
       }
 
       return Buffer.from(audioData, 'base64')
     } catch (error) {
       const err = error as Error
-      logger.error(`MiMo Clone TTS synthesis failed: ${err.message}`)
-      throw new Error(`Failed to synthesize speech with MiMo Clone TTS: ${err.message}`)
+      logger.error(`MiMo voice clone failed: ${err.message}`)
+      throw err.message.startsWith('MiMo') ? err : new Error(`MiMo 声音克隆失败：${err.message}`)
     }
   }
 

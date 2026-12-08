@@ -16,6 +16,7 @@ import {
   updateChannel,
 } from '../channels/store'
 import { channelMaxChars, synthesizeChannel, synthesizeStored } from '../channels/synthesize'
+import { mapLimited } from '../utils/concurrency'
 import { splitText } from '../channels/text'
 import {
   normalizeProvider,
@@ -242,8 +243,7 @@ export async function synthesizeChannelHandler(req: Request, res: Response): Pro
     const chunks = splitText(text, channelMaxChars(channel))
     if (!chunks.length) throw new Error('合成文本为空')
 
-    const buffers: Buffer[] = []
-    for (const chunk of chunks) {
+    const buffers = await mapLimited(chunks, 3, async (chunk) => {
       const result = await synthesizeChannel(key, {
         text: chunk,
         voice: body.voice,
@@ -253,8 +253,8 @@ export async function synthesizeChannelHandler(req: Request, res: Response): Pro
         referenceMimeType: body.referenceMimeType,
         voiceDescription: body.voiceDescription,
       })
-      buffers.push(result.buffer)
-    }
+      return result.buffer
+    })
     const buffer = Buffer.concat(buffers)
     const filename = generateFileId(text)
     await ensureDir(AUDIO_DIR)

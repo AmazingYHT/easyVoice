@@ -13,6 +13,7 @@ import {
 } from '../config'
 import { logger } from '../utils/logger'
 import { getLangConfig, safeRunWithRetry } from '../utils'
+import { mapLimited } from '../utils/concurrency'
 import { planSpeech } from '../services/textNormalize'
 import { defaultVoiceFor, fetchLLMSegment, formatLlmSegments, unitsToCast } from '../services/tts.shared'
 import type { CastSegment } from '../services/tts.shared'
@@ -46,6 +47,8 @@ const retryOptions = {
   onError: (err: unknown, attempt: number) =>
     logger.warn(`Novel segment failed (attempt ${attempt}/${SEGMENT_MAX_RETRIES}): ${(err as Error).message}`),
 }
+
+const PROVIDER_PARALLEL_CHUNKS = 3
 
 /** Folder-safe book title for the output path. */
 export function safeDirName(title: string): string {
@@ -246,7 +249,8 @@ async function appendProviderChapter(
   const chunks = splitText(content, channel.maxChars)
   const totalChars = chunks.reduce((sum, chunk) => sum + chunk.length, 0) || 1
   let writtenChars = 0
-  for (const chunk of chunks) {
+  // Clone/cloud providers answer in seconds per chunk; a few in flight hide latency.
+  const buffers = await mapLimited(chunks, PROVIDER_PARALLEL_CHUNKS, async (chunk) => {
     if (hooks.isCancelled()) throw new NovelJobCancelled()
     const { buffer } = await safeRunWithRetry(
       () =>
@@ -257,10 +261,11 @@ async function appendProviderChapter(
         }),
       retryOptions
     )
-    await writer.write(buffer)
     writtenChars += chunk.length
     await onProgress(writtenChars / totalChars)
-  }
+    return buffer
+  })
+  for (const buffer of buffers) await writer.write(buffer)
 }
 
 export async function runNovelJob(job: NovelJob, hooks: NovelJobHooks): Promise<NovelOutput[]> {
