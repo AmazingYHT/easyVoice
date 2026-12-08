@@ -2,6 +2,8 @@ import fs from 'fs/promises'
 import type { FileHandle } from 'fs/promises'
 import os from 'os'
 import path from 'path'
+import { execFile } from 'child_process'
+import { promisify } from 'util'
 import {
   APP_ROOT,
   NOVEL_OUTPUT_DIR,
@@ -112,6 +114,27 @@ function createWriter(handle: FileHandle): Writer {
       await handle.write(buffer, 0, buffer.length, offset)
       offset += buffer.length
     },
+  }
+}
+
+const execFileAsync = promisify(execFile)
+
+/**
+ * Raw byte concat keeps every TTS segment's own Xing header, so players can
+ * only estimate the duration and keep growing it while buffering. Remux once
+ * (stream copy, no re-encode) to write a single correct Xing header; on
+ * failure the raw file is kept and playback still works.
+ */
+async function finalizeMp3(filePath: string): Promise<void> {
+  const tmp = `${filePath}.remux.mp3`
+  try {
+    await execFileAsync('ffmpeg', [
+      '-y', '-v', 'error', '-i', filePath, '-c', 'copy', '-write_xing', '1', tmp,
+    ])
+    await fs.rename(tmp, filePath)
+  } catch (err) {
+    await fs.rm(tmp, { force: true }).catch(() => undefined)
+    logger.warn(`MP3 重封装失败，保留原始文件 ${path.basename(filePath)}: ${(err as Error).message}`)
   }
 }
 
@@ -327,6 +350,7 @@ export async function runNovelJob(job: NovelJob, hooks: NovelJobHooks): Promise<
         throw err
       }
       await handle.close()
+      await finalizeMp3(outPath)
 
       const stat = await fs.stat(outPath)
       const output: NovelOutput = {
