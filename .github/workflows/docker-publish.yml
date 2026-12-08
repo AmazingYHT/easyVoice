@@ -95,14 +95,14 @@ jobs:
           curl -fsS http://127.0.0.1:13000/ | grep -qi '<!doctype html'
           echo "探活通过"; docker logs smoke | tail -5
 
-          # 5) SIGTERM 必须在宽限期内退出（Node 未注册优雅退出时退出码为 143，
-          #    137 / 超时说明被 SIGKILL，属于失败）
+          # 5) SIGTERM 必须在宽限期内优雅退出（server.ts 注册了 handler，退出码应为 0；
+          #    exit=137 / 超时说明容器作为 PID 1 没接住信号、被 SIGKILL，属于失败）
           started=$SECONDS
           docker stop --time 10 smoke >/dev/null
           elapsed=$((SECONDS-started))
           code=$(docker inspect --format '{{.State.ExitCode}}' smoke)
-          if [ "$code" != "0" ] && [ "$code" != "143" ]; then
-            echo "::error::SIGTERM 退出异常: exit=$code elapsed=${elapsed}s"
+          if [ "$code" != "0" ] || [ "$elapsed" -ge 10 ]; then
+            echo "::error::SIGTERM 优雅退出失败: exit=$code elapsed=${elapsed}s"
             docker logs smoke
             exit 1
           fi
