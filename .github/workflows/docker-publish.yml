@@ -3,11 +3,13 @@ name: Build Docker image
 # 推 v* tag（如 v0.0.25）自动构建多架构镜像，同时推送到 Docker Hub 和 GHCR；
 # 也可在 Actions 页手动触发，手动触发时可指定镜像名、版本号。
 #
-# Docker Hub 需要配置仓库 Secrets（Settings → Secrets and variables → Actions）：
-#   DOCKERHUB_USERNAME  例如 amazing981
+# Docker Hub 凭据全部走仓库 Secrets（workflow 里不写死用户名）：
+#   DOCKERHUB_USERNAME  你的 Docker Hub 用户名
 #   DOCKERHUB_TOKEN     Docker Hub PAT（权限选 Read & Write）
-# GHCR 用默认 GITHUB_TOKEN，镜像名为 ghcr.io/<owner>/<repo>（自动转小写）。
-# 可选仓库变量 DOCKER_IMAGE 用来覆盖默认 Docker Hub 镜像名。
+# 表单填写的是"全局仓库名"，两端共用、tag 一致：
+#   Docker Hub = <DOCKERHUB_USERNAME>/<仓库名>
+#   GHCR       = ghcr.io/<仓库 owner>/<仓库名>
+# 可选仓库变量 DOCKER_IMAGE 用来给手动/自动触发提供默认仓库名。
 on:
   push:
     tags:
@@ -15,8 +17,9 @@ on:
   workflow_dispatch:
     inputs:
       image:
-        description: "镜像名（全小写，含用户名）"
-        default: amazing981/easyvoice
+        description: "全局镜像名（两端共用，只填仓库名，如 easyvoice-shelf）"
+        default: easyvoice
+        required: true
       version:
         description: "版本号（必填，如 0.0.25；推 v* tag 时自动取 tag，无需填）"
         required: true
@@ -43,10 +46,20 @@ jobs:
 
       - name: 解析镜像名与版本号
         id: ver
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
           set -euo pipefail
-          IMAGE="${{ inputs.image || vars.DOCKER_IMAGE || 'amazing981/easyvoice' }}"
-          IMAGE="$(printf '%s' "$IMAGE" | tr 'A-Z' 'a-z')"
+          : "${DOCKERHUB_USERNAME:?未配置 Secrets.DOCKERHUB_USERNAME}"
+          RAW="${{ inputs.image || vars.DOCKER_IMAGE || github.event.repository.name }}"
+          RAW="$(printf '%s' "$RAW" | tr 'A-Z' 'a-z')"
+          # 表单填的是"全局仓库名"（两端共用）：去掉可能带的命名空间，
+          # Docker Hub 拼登录用户名，GHCR 拼仓库 owner，tag 两边一致。
+          REPO_NAME="${RAW##*/}"
+          [ -n "$REPO_NAME" ] || { echo "::error::镜像名不能为空"; exit 1; }
+          IMAGE="${DOCKERHUB_USERNAME}/${REPO_NAME}"
+          OWNER="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr 'A-Z' 'a-z')"
+          GHCR="ghcr.io/${OWNER}/${REPO_NAME}"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="${{ inputs.version }}"
           else
@@ -56,10 +69,10 @@ jobs:
             TAG="$(node -p "require('./package.json').version")"
           fi
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
-          echo "ghcr=ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr 'A-Z' 'a-z')" >> "$GITHUB_OUTPUT"
+          echo "ghcr=$GHCR" >> "$GITHUB_OUTPUT"
           echo "version=$TAG" >> "$GITHUB_OUTPUT"
           echo "tag_latest=${{ inputs.push_latest != 'false' }}" >> "$GITHUB_OUTPUT"
-          echo "镜像: $IMAGE  GHCR: ghcr.io/$GITHUB_REPOSITORY  版本: $TAG"
+          echo "Docker Hub: $IMAGE  GHCR: $GHCR  版本: $TAG"
 
       # Dockerfile 里 pnpm 按目标平台安装 @node-rs/jieba 等原生依赖，这里 amd64 / arm64 一起出
       - name: Set up QEMU
@@ -91,7 +104,6 @@ jobs:
           tags: |
             type=raw,value=${{ steps.ver.outputs.version }}
             type=raw,value=latest,enable=${{ steps.ver.outputs.tag_latest }}
-            type=sha,format=short
 
       # 冒烟：验证「镜像真的能跑」——构建成功不等于镜像完整。
       # 比如 Dockerfile 漏 COPY public/ 或 dist/，构建全绿，容器起来却 404 或直接崩。
