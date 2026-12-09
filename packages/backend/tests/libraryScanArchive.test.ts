@@ -1,6 +1,5 @@
-import fs from 'fs/promises'
-import path from 'path'
-import os from 'os'
+import { mkdir, rm, writeFile } from 'fs/promises'
+import { join } from 'path'
 import { deflateRawSync } from 'zlib'
 
 jest.mock('../src/config', () => {
@@ -88,28 +87,28 @@ function makeZip(entries: Record<string, string>): Buffer {
 }
 
 describe('library scan of archive entries', () => {
-  const sourceDir = path.join(NOVEL_DIR, 'shelf')
-  const zipPath = path.join(sourceDir, 'books.zip')
+  const sourceDir = join(NOVEL_DIR, 'shelf')
+  const zipPath = join(sourceDir, 'books.zip')
   const novel = (title: string) => `第一章 ${title}\n\n这是${title}的正文内容。\n`
 
   beforeAll(async () => {
-    await fs.mkdir(sourceDir, { recursive: true })
+    await mkdir(sourceDir, { recursive: true })
     await addLibrarySource(sourceDir)
   })
 
   afterAll(async () => {
-    await fs.rm(NOVEL_DIR, { recursive: true, force: true })
+    await rm(NOVEL_DIR, { recursive: true, force: true })
   })
 
   it('drops entries deleted inside an archive on rescan', async () => {
-    await fs.writeFile(zipPath, makeZip({ 'a.txt': novel('甲'), 'b.txt': novel('乙') }))
+    await writeFile(zipPath, makeZip({ 'a.txt': novel('甲'), 'b.txt': novel('乙') }))
     const first = await scanLibrary()
     expect(first.added).toBe(2)
     expect((await listIndexedBooks()).map((book) => book.id).sort()).toEqual(
       [scanBookId(`${zipPath}\u0001a.txt`), scanBookId(`${zipPath}\u0001b.txt`)].sort()
     )
 
-    await fs.writeFile(zipPath, makeZip({ 'a.txt': novel('甲'), 'c.txt': novel('丙') }))
+    await writeFile(zipPath, makeZip({ 'a.txt': novel('甲'), 'c.txt': novel('丙') }))
     const second = await scanLibrary()
     expect(second.added).toBe(1)
     expect(second.removed).toBe(1)
@@ -119,13 +118,13 @@ describe('library scan of archive entries', () => {
   })
 
   it('marks removed archive entries missing in the restore list once deleted inside the archive', async () => {
-    await fs.writeFile(zipPath, makeZip({ 'a.txt': novel('甲'), 'b.txt': novel('乙') }))
+    await writeFile(zipPath, makeZip({ 'a.txt': novel('甲'), 'b.txt': novel('乙') }))
     await scanLibrary()
     await excludeScanPaths([{ filePath: zipPath, archiveEntry: 'b.txt' }])
     const excludedKey = (await listExcluded()).find((book) => book.path.endsWith('\u0001b.txt'))
     expect(excludedKey?.exists).toBe(true)
 
-    await fs.writeFile(zipPath, makeZip({ 'a.txt': novel('甲') }))
+    await writeFile(zipPath, makeZip({ 'a.txt': novel('甲') }))
     const gone = (await listExcluded()).find((book) => book.path.endsWith('\u0001b.txt'))
     expect(gone?.exists).toBe(false)
   })

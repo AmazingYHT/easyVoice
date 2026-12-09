@@ -1,7 +1,7 @@
-import http from 'http'
-import express from 'express'
+import { get } from 'http'
+import express = require('express')
 import { PassThrough } from 'stream'
-import { AddressInfo } from 'net'
+import type { AddressInfo } from 'net'
 import { streamToResponse } from '../src/utils'
 
 describe('streamToResponse mid-stream failure', () => {
@@ -13,10 +13,11 @@ describe('streamToResponse mid-stream failure', () => {
       input.write(Buffer.from([0xff, 0xf3, 0x00, 0x00]))
       setTimeout(() => input.emit('error', new Error('WebSocket closed unexpectedly with code 1006')), 50)
     })
-    const server = app.listen(0)
+    const server = app.listen(0, '127.0.0.1')
+    await new Promise<void>((resolve) => server.once('listening', () => resolve()))
     const { port } = server.address() as AddressInfo
     const outcome = await new Promise<{ aborted: boolean; body: Buffer }>((resolve) => {
-      http.get(`http://127.0.0.1:${port}/t`, (res) => {
+      get(`http://127.0.0.1:${port}/t`, (res) => {
         const chunks: Buffer[] = []
         let aborted = false
         res.on('data', (c) => chunks.push(c))
@@ -25,7 +26,7 @@ describe('streamToResponse mid-stream failure', () => {
         res.on('close', () => resolve({ aborted: aborted || !res.complete, body: Buffer.concat(chunks) }))
       })
     })
-    server.close()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
     expect(outcome.aborted).toBe(true)
     expect(outcome.body.toString('latin1')).not.toMatch(/error/i)
   })
