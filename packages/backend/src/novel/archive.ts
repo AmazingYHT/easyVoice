@@ -16,7 +16,8 @@ export interface ArchiveNovel {
 
 const NOVEL_ENTRY = /\.(txt|epub|pdf|mobi|docx|doc|chm)$/i
 const MAX_INNER_SIZE = 50 * 1024 * 1024
-const MAX_NOVELS = 1000
+/** Hitting this cap truncates the listing, so a missing entry does not mean deleted. */
+export const MAX_NOVELS = 1000
 
 function entryFormat(name: string): ArchiveNovel['format'] {
   const ext = name.slice(name.lastIndexOf('.')).toLowerCase()

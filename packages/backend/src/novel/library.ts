@@ -1,7 +1,7 @@
 import fs from 'fs/promises'
 import path from 'path'
 import { NOVEL_DIR, NOVEL_LIBRARY_DIR } from '../config'
-import { archiveKindOf, openArchive } from './archive'
+import { MAX_NOVELS, archiveKindOf, openArchive } from './archive'
 import type { ArchiveReader } from './archive'
 import {
   ANALYSIS_VERSION,
@@ -253,16 +253,39 @@ export async function excludeScanPaths(
   })
 }
 
+/** Entries of one archive for excluded-list checks; null when it cannot be read. */
+async function archiveEntryNames(filePath: string): Promise<Set<string> | null> {
+  const kind = archiveKindOf(filePath)
+  if (!kind) return null
+  try {
+    const reader = await openArchive(await fs.readFile(filePath), kind)
+    return new Set((await reader.list()).map((novel) => novel.entry))
+  } catch {
+    return null
+  }
+}
+
 /** Removed-but-restorable scan books, for selective restore in the UI. */
 export async function listExcluded(): Promise<ExcludedBook[]> {
   const state = await readState()
-  return mapLimit(state.excluded, 16, async (key) => {
-    const { base, entry } = splitExclusion(key)
+  const items = state.excluded.map((key) => ({ key, ...splitExclusion(key) }))
+  const archivePaths = [...new Set(items.filter((item) => item.entry).map((item) => item.base))]
+  const archiveEntries = new Map<string, Set<string> | null>()
+  await mapLimit(archivePaths, 4, async (base) => {
+    archiveEntries.set(base, await archiveEntryNames(base))
+  })
+
+  return mapLimit(items, 16, async ({ key, base, entry }) => {
     let exists = false
     try {
       exists = (await fs.stat(base)).isFile()
     } catch {
       exists = false
+    }
+    // An unreadable archive keeps the file-existence answer: its entries may still be there.
+    if (entry) {
+      const listed = archiveEntries.get(base)
+      if (listed) exists = listed.has(entry)
     }
     const parsed = parseFileName(path.basename(entry ?? base))
     return { path: key, title: parsed.title, author: parsed.author, exists }
@@ -411,6 +434,9 @@ export async function scanLibrary(options: ScanOptions | string = {}): Promise<S
   )
 
   const seen = new Set<string>()
+  // Archives whose entry list was read successfully; a record pointing to one of
+  // them but missing from `seen` was deleted inside the archive and must go too.
+  const listedArchives = new Set<string>()
   const touched: BookSummary[] = []
 
   interface FoundNovel {
@@ -556,6 +582,8 @@ export async function scanLibrary(options: ScanOptions | string = {}): Promise<S
           noteSkip(filePath, '压缩包无法打开（可能已损坏）')
           return
         }
+        // A truncated listing cannot tell deleted entries from unlisted ones.
+        if (novels.length < MAX_NOVELS) listedArchives.add(pathKey(filePath))
         if (!novels.length) {
           noteSkip(filePath, '压缩包内没有可导入的小说')
           return
@@ -587,14 +615,18 @@ export async function scanLibrary(options: ScanOptions | string = {}): Promise<S
   })
 
   // Records whose source vanished from a scanned directory leave the shelf (adding a
-  // directory later re-discovers them). Archive records survive their entry changing
-  // until the archive file itself disappears.
+  // directory later re-discovers them). An entry deleted inside an archive that was
+  // listed successfully also leaves; records of unreadable archives stay put.
   const stale: string[] = []
   for (const book of existing.values()) {
     check()
     if (!book.filePath) continue
     if (!targets.some((target) => isInside(book.filePath as string, target))) continue
     if (seen.has(book.id)) continue
+    if (book.archiveEntry && listedArchives.has(pathKey(book.filePath))) {
+      stale.push(book.id)
+      continue
+    }
     if (await fs.stat(book.filePath).then((stat) => stat.isFile(), () => false)) continue
     stale.push(book.id)
   }
